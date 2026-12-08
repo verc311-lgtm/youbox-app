@@ -5,15 +5,32 @@ import { Shield, Search, FileText, CheckCircle2, Clock, XCircle, DollarSign, Han
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { jsPDF } from 'jspdf';
-import * as XLSX from 'xlsx';
+
+// Caché en memoria para apertura instantánea al volver a la pantalla
+let prealertasCache: {
+    prealertas: any[];
+    fondoTotal: number;
+    bodegas: any[];
+    paquetesMap: Map<string, { peso_lbs: number; estado: string }>;
+    userKey: string;
+} | null = null;
 
 export function PreAlertsAdmin() {
     const { user } = useAuth();
-    const [prealertas, setPrealertas] = useState<any[]>([]);
-    const [paquetesMap, setPaquetesMap] = useState<Map<string, { peso_lbs: number; estado: string }>>(new Map());
-    const [fondoTotal, setFondoTotal] = useState(0);
-    const [loading, setLoading] = useState(true);
+    const userKey = `${user?.id || ''}_${user?.role || ''}_${user?.sucursal_id || ''}`;
+    const hasCache = prealertasCache && prealertasCache.userKey === userKey;
+
+    const [prealertas, setPrealertas] = useState<any[]>(hasCache ? prealertasCache!.prealertas : []);
+    const [paquetesMap, setPaquetesMap] = useState<Map<string, { peso_lbs: number; estado: string }>>(
+        hasCache ? new Map(prealertasCache!.paquetesMap) : new Map()
+    );
+    const [fondoTotal, setFondoTotal] = useState(hasCache ? prealertasCache!.fondoTotal : 0);
+    const [loading, setLoading] = useState(!hasCache);
+    const [refreshing, setRefreshing] = useState(false);
+    const fetchedTrackingsRef = useRef<Set<string>>(
+        new Set(hasCache ? Array.from(prealertasCache!.paquetesMap.keys()) : [])
+    );
+    const fetchVersionRef = useRef(0);
     const [searchTerm, setSearchTerm] = useState('');
     const [filterMode, setFilterMode] = useState('todas');
 
@@ -29,7 +46,7 @@ export function PreAlertsAdmin() {
     const [newValorFactura, setNewValorFactura] = useState('');
     const [newConSeguro, setNewConSeguro] = useState(false);
     const [newFile, setNewFile] = useState<File | null>(null);
-    const [bodegas, setBodegas] = useState<any[]>([]);
+    const [bodegas, setBodegas] = useState<any[]>(hasCache ? prealertasCache!.bodegas : []);
 
     // Client search for new modal
     const [newClientSearch, setNewClientSearch] = useState('');
@@ -301,6 +318,7 @@ export function PreAlertsAdmin() {
                 };
             });
 
+            const XLSX = await import('xlsx');
             const worksheet = XLSX.utils.json_to_sheet(dataToExport);
             const workbook = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(workbook, worksheet, 'Pre-Alertas');
@@ -319,15 +337,28 @@ export function PreAlertsAdmin() {
     }, []);
 
     const fetchData = async () => {
+        const currentVersion = ++fetchVersionRef.current;
         try {
-            setLoading(true);
-            // Fetch Prealertas
+            if (prealertas.length === 0) {
+                setLoading(true);
+            } else {
+                setRefreshing(true);
+            }
+
             const isSuperAdmin = user?.role === 'admin' && !user?.sucursal_id;
-            const buildQuery = () => {
-                let query = supabase
-                    .from('prealertas')
-                    .select(`
-          *,
+            const selectFields = `
+          id,
+          cliente_id,
+          tracking,
+          bodega_id,
+          valor_factura,
+          factura_url,
+          con_seguro,
+          monto_seguro,
+          estado,
+          created_at,
+          renuncia_url,
+          firma_url,
           clientes!inner (
             nombre,
             apellido,
@@ -346,7 +377,12 @@ export function PreAlertsAdmin() {
             fecha_ingreso,
             verificado_por
           )
-        `)
+        `;
+
+            const buildQuery = (withCount = false) => {
+                let query = supabase
+                    .from('prealertas')
+                    .select(selectFields, withCount ? { count: 'exact' } : undefined)
                     .order('created_at', { ascending: false })
                     .order('id', { ascending: false });
 
@@ -356,64 +392,81 @@ export function PreAlertsAdmin() {
                 return query;
             };
 
-            // Supabase devuelve máximo 1000 filas por consulta: paginamos para traer TODAS las prealertas
             const PAGE = 1000;
-            const prealertaData: any[] = [];
-            for (let from = 0; ; from += PAGE) {
-                const { data: page, error: pError } = await buildQuery().range(from, from + PAGE - 1);
-                if (pError) throw pError;
-                prealertaData.push(...(page || []));
-                if (!page || page.length < PAGE) break;
-            }
 
-            setPrealertas(prealertaData);
+            // 1. Cargar los primeros 1,000 registros + Fondo + Bodegas EN PARALELO para mostrar la tabla de inmediato
+            const [firstPageRes, fondoRes, bodegaRes] = await Promise.all([
+                buildQuery(true).range(0, PAGE - 1),
+                supabase.from('fondo_seguros').select('monto_ingreso'),
+                bodegas.length > 0
+                    ? Promise.resolve({ data: bodegas, error: null })
+                    : supabase.from('bodegas').select('id, nombre').eq('activo', true)
+            ]);
 
-            // Mapear pesos de paquetes si ya fueron recibidos/pesados en almacén
-            if (prealertaData && prealertaData.length > 0) {
-                try {
-                    const trackings = prealertaData.map((p: any) => p.tracking).filter(Boolean);
-                    const map = new Map<string, { peso_lbs: number; estado: string }>();
-                    for (let i = 0; i < Math.min(trackings.length, 300); i += 100) {
-                        const batch = trackings.slice(i, i + 100);
-                        const { data: pkgs } = await supabase
-                            .from('paquetes')
-                            .select('tracking, peso_lbs, estado')
-                            .in('tracking', batch);
-                        if (pkgs) {
-                            pkgs.forEach((pkg: any) => {
-                                if (pkg.tracking) {
-                                    map.set(pkg.tracking.toUpperCase(), {
-                                        peso_lbs: pkg.peso_lbs || 0,
-                                        estado: pkg.estado
-                                    });
-                                }
-                            });
-                        }
-                    }
-                    setPaquetesMap(map);
-                } catch (pkgErr) {
-                    console.warn('Error fetching package weights:', pkgErr);
+            if (currentVersion !== fetchVersionRef.current) return;
+
+            if (firstPageRes.error) throw firstPageRes.error;
+            if (fondoRes.error) throw fondoRes.error;
+
+            const firstPage = firstPageRes.data || [];
+            const totalCount = firstPageRes.count ?? firstPage.length;
+            const totalFondo = fondoRes.data?.reduce((acc, obj) => acc + Number(obj.monto_ingreso), 0) || 0;
+            const bodegaData = bodegaRes.data || [];
+
+            // Mostrar inmediatamente las pre-alertas más recientes (sin esperar el historial completo ni pesos)
+            setPrealertas(firstPage);
+            setFondoTotal(totalFondo);
+            if (bodegas.length === 0) setBodegas(bodegaData);
+            setLoading(false);
+
+            prealertasCache = {
+                prealertas: firstPage,
+                fondoTotal: totalFondo,
+                bodegas: bodegaData,
+                paquetesMap: paquetesMap,
+                userKey
+            };
+
+            // 2. Si hay más de 1,000 registros históricos, cargar el resto EN PARALELO en segundo plano
+            if (totalCount > PAGE && firstPage.length === PAGE) {
+                setRefreshing(true);
+                const remainingOffsets: number[] = [];
+                for (let from = PAGE; from < totalCount; from += PAGE) {
+                    remainingOffsets.push(from);
                 }
+
+                const remainingResults = await Promise.all(
+                    remainingOffsets.map((from) =>
+                        buildQuery(false).range(from, from + PAGE - 1)
+                    )
+                );
+
+                if (currentVersion !== fetchVersionRef.current) return;
+
+                const allData = [...firstPage];
+                for (const res of remainingResults) {
+                    if (!res.error && res.data) {
+                        allData.push(...res.data);
+                    }
+                }
+
+                setPrealertas(allData);
+                prealertasCache = {
+                    prealertas: allData,
+                    fondoTotal: totalFondo,
+                    bodegas: bodegaData,
+                    paquetesMap: paquetesMap,
+                    userKey
+                };
             }
-
-            // Fetch Fondo Sum
-            const { data: fondoData, error: fError } = await supabase
-                .from('fondo_seguros')
-                .select('monto_ingreso');
-
-            if (fError) throw fError;
-
-            const total = fondoData?.reduce((acc, obj) => acc + Number(obj.monto_ingreso), 0) || 0;
-            setFondoTotal(total);
-
-            // Fetch Bodegas for new modal
-            const { data: bodegaData } = await supabase.from('bodegas').select('id, nombre').eq('activo', true);
-            setBodegas(bodegaData || []);
 
         } catch (err) {
             console.error('Error fetching data:', err);
         } finally {
-            setLoading(false);
+            if (currentVersion === fetchVersionRef.current) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     };
 
@@ -474,7 +527,7 @@ export function PreAlertsAdmin() {
 
             // Generar recibo oficial con los datos del pago
             try {
-                generateInsuranceReceipt(paymentPrealerta, {
+                await generateInsuranceReceipt(paymentPrealerta, {
                     metodo: pagoMetodo,
                     referencia: pagoReferencia.trim(),
                     fecha: fechaISO,
@@ -523,7 +576,8 @@ export function PreAlertsAdmin() {
         }
     };
 
-    const generateInsuranceReceipt = (prealerta: any, pagoDetails?: any) => {
+    const generateInsuranceReceipt = async (prealerta: any, pagoDetails?: any) => {
+        const { jsPDF } = await import('jspdf');
         const doc = new jsPDF({ unit: 'mm', format: 'a5' });
         const W = doc.internal.pageSize.getWidth();
 
@@ -718,30 +772,55 @@ export function PreAlertsAdmin() {
         }
     };
 
-    // Cálculos de deuda y seguros
-    const segurosPorCobrar = prealertas.filter(p => p.con_seguro === true && (!p.fondo_seguros || p.fondo_seguros.length === 0));
-    const totalDeudaSeguros = segurosPorCobrar.reduce((acc, p) => acc + Number(p.monto_seguro || 0), 0);
-    const segurosPagados = prealertas.filter(p => p.con_seguro === true && p.fondo_seguros && p.fondo_seguros.length > 0);
+    // Cálculos de deuda y seguros memoizados para evitar recálculos en cada render
+    const { segurosPorCobrar, totalDeudaSeguros, segurosPagados, pendientesCount } = useMemo(() => {
+        const porCobrar: any[] = [];
+        const pagados: any[] = [];
+        let deuda = 0;
+        let pendientes = 0;
+        for (const p of prealertas) {
+            if (p.estado === 'pendiente') pendientes++;
+            if (p.con_seguro === true) {
+                if (p.fondo_seguros && p.fondo_seguros.length > 0) {
+                    pagados.push(p);
+                } else {
+                    porCobrar.push(p);
+                    deuda += Number(p.monto_seguro || 0);
+                }
+            }
+        }
+        return {
+            segurosPorCobrar: porCobrar,
+            totalDeudaSeguros: deuda,
+            segurosPagados: pagados,
+            pendientesCount: pendientes
+        };
+    }, [prealertas]);
 
-    const filteredData = prealertas.filter(p => {
-        const matchesSearch = p.tracking.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            p.clientes?.locker_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            p.clientes?.nombre?.toLowerCase().includes(searchTerm.toLowerCase());
+    const filteredData = useMemo(() => {
+        const term = searchTerm.toLowerCase();
+        return prealertas.filter(p => {
+            const matchesSearch = !term ||
+                p.tracking.toLowerCase().includes(term) ||
+                p.clientes?.locker_id?.toLowerCase().includes(term) ||
+                p.clientes?.nombre?.toLowerCase().includes(term);
 
-        const hasPago = p.fondo_seguros && p.fondo_seguros.length > 0;
+            if (!matchesSearch) return false;
 
-        let matchesFilter = true;
-        if (filterMode === 'procesadas') matchesFilter = p.estado === 'procesada';
-        else if (filterMode === 'recibidas') matchesFilter = p.estado === 'recibido';
-        else if (filterMode === 'por cobrar seguro') matchesFilter = p.con_seguro === true && !hasPago;
-        else if (filterMode === 'seguros pagados') matchesFilter = p.con_seguro === true && hasPago;
-        else if (filterMode === 'con seguro') matchesFilter = p.con_seguro === true;
-        else if (filterMode === 'greensboro') matchesFilter = p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('greensboro');
-        else if (filterMode === 'tapachula') matchesFilter = p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('tapachula');
-        else if (filterMode === 'laredo') matchesFilter = p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('laredo');
+            const hasPago = p.fondo_seguros && p.fondo_seguros.length > 0;
 
-        return matchesSearch && matchesFilter;
-    });
+            if (filterMode === 'procesadas') return p.estado === 'procesada';
+            if (filterMode === 'recibidas') return p.estado === 'recibido';
+            if (filterMode === 'por cobrar seguro') return p.con_seguro === true && !hasPago;
+            if (filterMode === 'seguros pagados') return p.con_seguro === true && hasPago;
+            if (filterMode === 'con seguro') return p.con_seguro === true;
+            if (filterMode === 'greensboro') return p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('greensboro');
+            if (filterMode === 'tapachula') return p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('tapachula');
+            if (filterMode === 'laredo') return p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('laredo');
+
+            return true;
+        });
+    }, [prealertas, searchTerm, filterMode]);
 
     // Paginación y control de interfaz ordenada
     const [currentPage, setCurrentPage] = useState(1);
@@ -757,6 +836,50 @@ export function PreAlertsAdmin() {
         const start = (currentPage - 1) * itemsPerPage;
         return filteredData.slice(start, start + itemsPerPage);
     }, [filteredData, currentPage, itemsPerPage]);
+
+    // Cargar pesos de báscula en segundo plano SOLO para las filas visibles (sin bloquear la carga inicial)
+    useEffect(() => {
+        if (paginatedData.length === 0) return;
+        const missingTrackings = paginatedData
+            .map((p: any) => p.tracking)
+            .filter((t: string) => t && !fetchedTrackingsRef.current.has(t.toUpperCase()));
+
+        if (missingTrackings.length === 0) return;
+
+        missingTrackings.forEach((t: string) => fetchedTrackingsRef.current.add(t.toUpperCase()));
+
+        let cancelled = false;
+        (async () => {
+            try {
+                const { data: pkgs } = await supabase
+                    .from('paquetes')
+                    .select('tracking, peso_lbs, estado')
+                    .in('tracking', missingTrackings);
+
+                if (cancelled || !pkgs || pkgs.length === 0) return;
+
+                setPaquetesMap(prev => {
+                    const next = new Map(prev);
+                    pkgs.forEach((pkg: any) => {
+                        if (pkg.tracking) {
+                            next.set(pkg.tracking.toUpperCase(), {
+                                peso_lbs: pkg.peso_lbs || 0,
+                                estado: pkg.estado
+                            });
+                        }
+                    });
+                    if (prealertasCache && prealertasCache.userKey === userKey) {
+                        prealertasCache.paquetesMap = next;
+                    }
+                    return next;
+                });
+            } catch (pkgErr) {
+                console.warn('Error fetching visible package weights:', pkgErr);
+            }
+        })();
+
+        return () => { cancelled = true; };
+    }, [paginatedData, userKey]);
 
     const handleCopyTracking = (id: string, tracking: string) => {
         navigator.clipboard.writeText(tracking);
@@ -796,7 +919,15 @@ export function PreAlertsAdmin() {
         <div className="p-4 sm:p-6 lg:p-8 w-full max-w-full space-y-6 animate-in fade-in duration-300">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-slate-800">Control de Pre-Alertas</h1>
+                    <div className="flex items-center gap-2.5">
+                        <h1 className="text-2xl font-bold tracking-tight text-slate-800">Control de Pre-Alertas</h1>
+                        {refreshing && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 text-[11px] font-semibold border border-blue-100">
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                Sincronizando historial...
+                            </span>
+                        )}
+                    </div>
                     <p className="text-sm text-slate-500 mt-1">Valida prealertas operativamente y gestiona el cobro del Fondo Fijo de Seguros.</p>
                 </div>
                 {/* CTA buttons */}
@@ -826,7 +957,7 @@ export function PreAlertsAdmin() {
                         <div>
                             <p className="text-sm font-medium text-slate-500">Pre-Alertas Pendientes</p>
                             <h3 className="text-3xl font-bold text-slate-800 mt-1">
-                                {prealertas.filter(p => p.estado === 'pendiente').length}
+                                {pendientesCount}
                             </h3>
                         </div>
                         <div className="h-11 w-11 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600">

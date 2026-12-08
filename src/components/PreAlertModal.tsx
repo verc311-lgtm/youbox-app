@@ -3,7 +3,6 @@ import { X, Upload, FileUp, AlertCircle, CheckCircle2, Loader2, FileText, Extern
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { SignaturePad } from './SignaturePad';
-import { jsPDF } from 'jspdf';
 import { format } from 'date-fns';
 
 interface PreAlertModalProps {
@@ -49,13 +48,14 @@ const CLAUSES = [
     }
 ];
 
-function generateConstanciaPDF(
+async function generateConstanciaPDF(
     user: any,
     tracking: string,
     valorFactura: string,
     conSeguro: boolean,
     signature: string
-): Blob {
+): Promise<Blob> {
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -325,7 +325,7 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
             // 2. Generate and Upload Official Constancia PDF
             let constanciaUrl: string | null = null;
             try {
-                const pdfBlob = generateConstanciaPDF(user, cleanTracking, valorFactura, conSeguro, signature);
+                const pdfBlob = await generateConstanciaPDF(user, cleanTracking, valorFactura, conSeguro, signature);
                 const safeTrackingKey = cleanTracking.replace(/[^A-Z0-9_-]/g, '_');
                 const pdfFileName = `constancia_${safeTrackingKey}_${Date.now()}.pdf`;
                 const pdfPath = `${user.id}/${pdfFileName}`;
