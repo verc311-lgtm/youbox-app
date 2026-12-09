@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { Shield, Search, FileText, CheckCircle2, Clock, XCircle, DollarSign, HandCoins, PlusCircle, Loader2, Upload, Pencil, Download, Calendar, AlertCircle, ShieldCheck, Copy, Check, User, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Package, RotateCcw } from 'lucide-react';
@@ -17,6 +18,7 @@ let prealertasCache: {
 
 export function PreAlertsAdmin() {
     const { user } = useAuth();
+    const queryClient = useQueryClient();
     const userKey = `${user?.id || ''}_${user?.role || ''}_${user?.sucursal_id || ''}`;
     const hasCache = prealertasCache && prealertasCache.userKey === userKey;
 
@@ -77,41 +79,88 @@ export function PreAlertsAdmin() {
     const [debitSaving, setDebitSaving] = useState(false);
 
     // --- EN BODEGA & WAREHOUSE PROCESSING state ---
-    const [enBodegaSet, setEnBodegaSet] = useState<Set<string>>(new Set());
+    const [savingBodegaId, setSavingBodegaId] = useState<string | null>(null);
     const [warehousePrealerta, setWarehousePrealerta] = useState<any | null>(null);
     const [warehousePeso, setWarehousePeso] = useState('');
     const [warehouseNotas, setWarehouseNotas] = useState('');
     const [warehouseSaving, setWarehouseSaving] = useState(false);
 
-    const toggleEnBodega = (id: string) => {
-        setEnBodegaSet(prev => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
+    const openWarehouseModal = (p: any) => {
+        const pkgInfo = paquetesMap.get(p.tracking?.trim().toUpperCase());
+        setWarehousePrealerta(p);
+        setWarehousePeso(pkgInfo?.peso_lbs ? String(pkgInfo.peso_lbs) : '');
+        setWarehouseNotas('');
+    };
+
+    const handleMarcarEnBodega = async (p: any) => {
+        if (savingBodegaId === p.id) return;
+        setSavingBodegaId(p.id);
+
+        // Actualización optimista inmediata en UI y caché
+        const prevEstado = p.estado;
+        setPrealertas(prev => {
+            const updated = prev.map(item => item.id === p.id ? { ...item, estado: 'recibido' } : item);
+            if (prealertasCache && prealertasCache.userKey === userKey) {
+                prealertasCache.prealertas = updated;
+            }
+            return updated;
         });
+
+        try {
+            const { error: updError } = await supabase
+                .from('prealertas')
+                .update({ estado: 'recibido' })
+                .eq('id', p.id);
+            if (updError) throw updError;
+            toast.success(`Tracking ${p.tracking} marcado como Ya en Bodega`);
+        } catch (err: any) {
+            console.error('Error marcando Ya en Bodega:', err);
+            // Revertir si falla en BD
+            setPrealertas(prev => {
+                const reverted = prev.map(item => item.id === p.id ? { ...item, estado: prevEstado } : item);
+                if (prealertasCache && prealertasCache.userKey === userKey) {
+                    prealertasCache.prealertas = reverted;
+                }
+                return reverted;
+            });
+            toast.error('No se pudo guardar el estado en bodega: ' + (err.message || ''));
+        } finally {
+            setSavingBodegaId(null);
+        }
     };
 
     const handleDesmarcar = async (p: any) => {
-        // 1. Quitar de la selección de bodega inmediatamente
-        setEnBodegaSet(prev => {
-            const next = new Set(prev);
-            next.delete(p.id);
-            return next;
+        if (savingBodegaId === p.id) return;
+        setSavingBodegaId(p.id);
+
+        const prevEstado = p.estado;
+        setPrealertas(prev => {
+            const updated = prev.map(item => item.id === p.id ? { ...item, estado: 'pendiente' } : item);
+            if (prealertasCache && prealertasCache.userKey === userKey) {
+                prealertasCache.prealertas = updated;
+            }
+            return updated;
         });
 
-        // 2. Si el estado operativo era 'recibido', restaurar a 'pendiente' en la base de datos
-        if (p.estado === 'recibido') {
-            try {
-                const { error: updError } = await supabase
-                    .from('prealertas')
-                    .update({ estado: 'pendiente' })
-                    .eq('id', p.id);
-                if (updError) throw updError;
-                fetchData();
-            } catch (err) {
-                console.error('Error desmarcando estado recibido:', err);
-            }
+        try {
+            const { error: updError } = await supabase
+                .from('prealertas')
+                .update({ estado: 'pendiente' })
+                .eq('id', p.id);
+            if (updError) throw updError;
+            toast.success(`Tracking ${p.tracking} regresado a Pendiente`);
+        } catch (err: any) {
+            console.error('Error desmarcando estado recibido:', err);
+            setPrealertas(prev => {
+                const reverted = prev.map(item => item.id === p.id ? { ...item, estado: prevEstado } : item);
+                if (prealertasCache && prealertasCache.userKey === userKey) {
+                    prealertasCache.prealertas = reverted;
+                }
+                return reverted;
+            });
+            toast.error('Error al desmarcar: ' + (err.message || ''));
+        } finally {
+            setSavingBodegaId(null);
         }
     };
 
@@ -129,26 +178,35 @@ export function PreAlertsAdmin() {
             const p = warehousePrealerta;
             const cleanTracking = p.tracking.trim().toUpperCase();
 
-            // 1. Verificar si ya existe en 'paquetes'
+            // 1. Verificar si ya existe en 'paquetes' (insensible a mayúsculas/minúsculas para evitar duplicados)
             const { data: existingPkgs, error: checkError } = await supabase
                 .from('paquetes')
                 .select('id, peso_lbs, estado, cliente_id, bodega_id')
-                .eq('tracking', cleanTracking)
+                .ilike('tracking', cleanTracking)
                 .limit(1);
             const existingPkg = existingPkgs && existingPkgs.length > 0 ? existingPkgs[0] : null;
 
             if (checkError) console.warn('Check error:', checkError);
 
+            const advancedStates = ['listo_consolidar', 'consolidado', 'en_transito', 'entregado', 'devuelto', 'perdido'];
+            let finalPkgEstado = 'en_bodega';
+
             if (existingPkg) {
+                // No retroceder el estado si el paquete ya está consolidado, en tránsito o entregado
+                finalPkgEstado = advancedStates.includes(existingPkg.estado) ? existingPkg.estado : 'en_bodega';
+                const updatePayload: Record<string, any> = {
+                    peso_lbs: pesoNum,
+                    estado: finalPkgEstado,
+                    cliente_id: p.cliente_id || existingPkg.cliente_id,
+                    bodega_id: p.bodega_id || existingPkg.bodega_id,
+                };
+                if (warehouseNotas.trim()) {
+                    updatePayload.notas = warehouseNotas.trim();
+                }
+
                 const { error: updError } = await supabase
                     .from('paquetes')
-                    .update({
-                        peso_lbs: pesoNum,
-                        estado: 'en_bodega',
-                        cliente_id: p.cliente_id || existingPkg.cliente_id,
-                        bodega_id: p.bodega_id || existingPkg.bodega_id,
-                        notas: warehouseNotas.trim() || undefined
-                    })
+                    .update(updatePayload)
                     .eq('id', existingPkg.id);
                 if (updError) throw updError;
             } else {
@@ -167,24 +225,32 @@ export function PreAlertsAdmin() {
                 if (insError) throw insError;
             }
 
-            // 2. Actualizar estado de prealerta a 'procesada'
+            // 2. Actualizar estado de prealerta a 'procesada' en la base de datos
             const { error: preError } = await supabase
                 .from('prealertas')
                 .update({ estado: 'procesada' })
                 .eq('id', p.id);
             if (preError) throw preError;
 
-            // 3. Actualizar mapa local de pesos y marcar en bodega
+            // 3. Actualizar mapa local de pesos, estado de prealerta y caché
             setPaquetesMap(prev => {
                 const next = new Map(prev);
-                next.set(cleanTracking, { peso_lbs: pesoNum, estado: 'en_bodega' });
+                next.set(cleanTracking, { peso_lbs: pesoNum, estado: finalPkgEstado });
+                if (prealertasCache && prealertasCache.userKey === userKey) {
+                    prealertasCache.paquetesMap = next;
+                }
                 return next;
             });
-            setEnBodegaSet(prev => {
-                const next = new Set(prev);
-                next.delete(p.id);
-                return next;
+            setPrealertas(prev => {
+                const updated = prev.map(item => item.id === p.id ? { ...item, estado: 'procesada' } : item);
+                if (prealertasCache && prealertasCache.userKey === userKey) {
+                    prealertasCache.prealertas = updated;
+                }
+                return updated;
             });
+
+            // 4. Invalidar caché de React Query para que Inventario refleje el paquete de inmediato
+            queryClient.invalidateQueries({ queryKey: ['paquetes'] });
 
             toast.success(`¡Tracking ${cleanTracking} procesado a Warehouse con ${pesoNum} lbs!`);
             setWarehousePrealerta(null);
@@ -773,13 +839,15 @@ export function PreAlertsAdmin() {
     };
 
     // Cálculos de deuda y seguros memoizados para evitar recálculos en cada render
-    const { segurosPorCobrar, totalDeudaSeguros, segurosPagados, pendientesCount } = useMemo(() => {
+    const { segurosPorCobrar, totalDeudaSeguros, segurosPagados, pendientesCount, recibidasCount } = useMemo(() => {
         const porCobrar: any[] = [];
         const pagados: any[] = [];
         let deuda = 0;
         let pendientes = 0;
+        let recibidas = 0;
         for (const p of prealertas) {
             if (p.estado === 'pendiente') pendientes++;
+            if (p.estado === 'recibido') recibidas++;
             if (p.con_seguro === true) {
                 if (p.fondo_seguros && p.fondo_seguros.length > 0) {
                     pagados.push(p);
@@ -793,7 +861,8 @@ export function PreAlertsAdmin() {
             segurosPorCobrar: porCobrar,
             totalDeudaSeguros: deuda,
             segurosPagados: pagados,
-            pendientesCount: pendientes
+            pendientesCount: pendientes,
+            recibidasCount: recibidas
         };
     }, [prealertas]);
 
@@ -814,9 +883,9 @@ export function PreAlertsAdmin() {
             if (filterMode === 'por cobrar seguro') return p.con_seguro === true && !hasPago;
             if (filterMode === 'seguros pagados') return p.con_seguro === true && hasPago;
             if (filterMode === 'con seguro') return p.con_seguro === true;
-            if (filterMode === 'greensboro') return p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('greensboro');
-            if (filterMode === 'tapachula') return p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('tapachula');
-            if (filterMode === 'laredo') return p.estado === 'pendiente' && p.bodegas?.nombre?.toLowerCase().includes('laredo');
+            if (filterMode === 'greensboro') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('greensboro');
+            if (filterMode === 'tapachula') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('tapachula');
+            if (filterMode === 'laredo') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('laredo');
 
             return true;
         });
@@ -841,12 +910,17 @@ export function PreAlertsAdmin() {
     useEffect(() => {
         if (paginatedData.length === 0) return;
         const missingTrackings = paginatedData
-            .map((p: any) => p.tracking)
+            .map((p: any) => p.tracking?.trim())
             .filter((t: string) => t && !fetchedTrackingsRef.current.has(t.toUpperCase()));
 
         if (missingTrackings.length === 0) return;
 
         missingTrackings.forEach((t: string) => fetchedTrackingsRef.current.add(t.toUpperCase()));
+
+        // Consultar tanto el texto original como en mayúsculas para evitar fallos por case-sensitivity
+        const queryTrackings = Array.from(new Set(
+            missingTrackings.flatMap((t: string) => [t, t.toUpperCase(), t.toLowerCase()])
+        ));
 
         let cancelled = false;
         (async () => {
@@ -854,7 +928,7 @@ export function PreAlertsAdmin() {
                 const { data: pkgs } = await supabase
                     .from('paquetes')
                     .select('tracking, peso_lbs, estado')
-                    .in('tracking', missingTrackings);
+                    .in('tracking', queryTrackings);
 
                 if (cancelled || !pkgs || pkgs.length === 0) return;
 
@@ -862,7 +936,7 @@ export function PreAlertsAdmin() {
                     const next = new Map(prev);
                     pkgs.forEach((pkg: any) => {
                         if (pkg.tracking) {
-                            next.set(pkg.tracking.toUpperCase(), {
+                            next.set(pkg.tracking.trim().toUpperCase(), {
                                 peso_lbs: pkg.peso_lbs || 0,
                                 estado: pkg.estado
                             });
@@ -1033,6 +1107,11 @@ export function PreAlertsAdmin() {
                                         {segurosPorCobrar.length}
                                     </span>
                                 )}
+                                {f === 'Recibidas' && recibidasCount > 0 && (
+                                    <span className="ml-1.5 px-1.5 py-0.2 bg-blue-600 text-white rounded-full text-[10px] font-bold">
+                                        {recibidasCount}
+                                    </span>
+                                )}
                             </button>
                         ))}
                     </div>
@@ -1078,12 +1157,13 @@ export function PreAlertsAdmin() {
                                 paginatedData.map((p) => {
                                     const isPagado = p.con_seguro && p.fondo_seguros && p.fondo_seguros.length > 0;
                                     const pagoDetails = isPagado ? p.fondo_seguros[0] : null;
-                                    const pkgInfo = paquetesMap.get(p.tracking?.toUpperCase());
-                                    const isEnBodegaSelected = enBodegaSet.has(p.id);
+                                    const pkgInfo = paquetesMap.get(p.tracking?.trim().toUpperCase());
+                                    const isEnBodega = p.estado === 'recibido';
+                                    const isSavingThisBodega = savingBodegaId === p.id;
 
                                     return (
                                         <tr key={p.id} className={`transition-all duration-150 border-b border-slate-200/80 align-top group ${
-                                            isEnBodegaSelected
+                                            isEnBodega
                                                 ? 'bg-blue-50/80 hover:bg-blue-100/60 border-l-4 border-l-blue-600 shadow-xs'
                                                 : 'bg-white hover:bg-slate-50/80'
                                         }`}>
@@ -1254,38 +1334,9 @@ export function PreAlertsAdmin() {
                                             {/* 5. ESTADO EN BODEGA */}
                                             <td className="py-3 px-2.5 whitespace-nowrap text-center">
                                                 <div className="flex flex-col gap-1.5 items-center w-full min-w-[130px]">
-                                                    {/* Si NO está seleccionado en bodega */}
-                                                    {!isEnBodegaSelected ? (
-                                                        <div className="flex flex-col gap-1.5 items-center w-full">
-                                                            <span className={`inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase border shadow-xs ${
-                                                                p.estado === 'procesada'
-                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                                    : p.estado === 'recibido'
-                                                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                                                                    : p.estado === 'rechazada'
-                                                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                                                    : 'bg-amber-50 text-amber-700 border-amber-200'
-                                                            }`}>
-                                                                {p.estado === 'procesada' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
-                                                                {p.estado === 'recibido' && <CheckCircle2 className="w-3 h-3 text-indigo-600" />}
-                                                                {p.estado === 'pendiente' && <Clock className="w-3 h-3 text-amber-600" />}
-                                                                {p.estado === 'rechazada' && <XCircle className="w-3 h-3 text-rose-600" />}
-                                                                {p.estado === 'procesada' ? 'En Almacén' : p.estado}
-                                                            </span>
-
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => toggleEnBodega(p.id)}
-                                                                className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-blue-50/70 hover:bg-blue-100 text-blue-700 border border-blue-200 shadow-xs transition-all active:scale-95 cursor-pointer"
-                                                                title="Marcar que el paquete ya se encuentra en bodega"
-                                                            >
-                                                                <Building2 className="w-3 h-3 text-blue-600" />
-                                                                Ya en Bodega
-                                                            </button>
-                                                        </div>
-                                                    ) : (
-                                                        /* Si YA está seleccionado en bodega: se resalta la fila en azul suave y se activan los dos botones */
-                                                        <div className="flex flex-col gap-1 items-center w-full bg-blue-100/60 p-1.5 rounded-xl border border-blue-200">
+                                                    {isEnBodega ? (
+                                                        /* Guardado en BD como 'recibido' (Ya en Bodega): visible para todos los usuarios */
+                                                        <div className="flex flex-col gap-1.5 items-center w-full bg-blue-100/70 p-1.5 rounded-xl border border-blue-200 shadow-xs">
                                                             <div className="flex items-center justify-between w-full px-1">
                                                                 <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-800 uppercase tracking-wide">
                                                                     <Building2 className="w-3 h-3 text-blue-600" />
@@ -1293,51 +1344,71 @@ export function PreAlertsAdmin() {
                                                                 </span>
                                                                 <button
                                                                     type="button"
+                                                                    disabled={isSavingThisBodega}
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         handleDesmarcar(p);
                                                                     }}
-                                                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-500 hover:text-rose-600 hover:underline cursor-pointer transition-colors"
-                                                                    title="Quitar selección de bodega"
+                                                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-500 hover:text-rose-600 hover:underline cursor-pointer transition-colors disabled:opacity-50"
+                                                                    title="Regresar a Pendiente"
                                                                 >
                                                                     <RotateCcw className="w-2.5 h-2.5" />
                                                                     Desmarcar
                                                                 </button>
                                                             </div>
 
-                                                            {/* Los dos botones activados al estar en bodega */}
-                                                            <div className="flex flex-col gap-1 w-full mt-0.5">
-                                                                {/* Botón 1: Recibido */}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleProcesar(p, 'recibido')}
-                                                                    disabled={procesando}
-                                                                    className={`w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer ${
-                                                                        p.estado === 'recibido'
-                                                                            ? 'bg-emerald-600 text-white shadow-sm'
-                                                                            : 'bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 active:scale-95'
-                                                                    }`}
-                                                                    title="Confirmar paquete como recibido"
-                                                                >
-                                                                    <CheckCircle2 className="w-3 h-3" />
-                                                                    {p.estado === 'recibido' ? '✓ Recibido' : 'Marcar Recibido'}
-                                                                </button>
+                                                            {/* Botón principal: Procesar a Warehouse (ingresar peso y guardar en paquetes) */}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => openWarehouseModal(p)}
+                                                                className="w-full inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer"
+                                                                title="Ingresar peso de báscula y procesar al inventario de Warehouse"
+                                                            >
+                                                                <Package className="w-3 h-3 text-white" />
+                                                                {pkgInfo?.peso_lbs ? 'Actualizar Peso' : 'Procesar Warehouse'}
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="flex flex-col gap-1.5 items-center w-full">
+                                                            <span className={`inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase border shadow-xs ${
+                                                                p.estado === 'procesada'
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                    : p.estado === 'rechazada'
+                                                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                                            }`}>
+                                                                {p.estado === 'procesada' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                                                                {p.estado === 'pendiente' && <Clock className="w-3 h-3 text-amber-600" />}
+                                                                {p.estado === 'rechazada' && <XCircle className="w-3 h-3 text-rose-600" />}
+                                                                {p.estado === 'procesada' ? 'En Almacén' : p.estado}
+                                                            </span>
 
-                                                                {/* Botón 2: Procesar a Warehouse (Ingresar peso) */}
+                                                            {p.estado === 'procesada' ? (
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => {
-                                                                        setWarehousePrealerta(p);
-                                                                        setWarehousePeso(String(pkgInfo?.peso_lbs || ''));
-                                                                        setWarehouseNotas('');
-                                                                    }}
-                                                                    className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer"
-                                                                    title="Ingresar peso de báscula y procesar al inventario de Warehouse"
+                                                                    onClick={() => openWarehouseModal(p)}
+                                                                    className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50/70 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-xs transition-all active:scale-95 cursor-pointer"
+                                                                    title="Actualizar peso en Warehouse"
                                                                 >
-                                                                    <Package className="w-3 h-3 text-white" />
-                                                                    {pkgInfo?.peso_lbs ? 'Actualizar Peso' : 'Procesar Warehouse'}
+                                                                    <Package className="w-3 h-3 text-emerald-600" />
+                                                                    {pkgInfo?.peso_lbs ? 'Actualizar Peso' : 'Pesar / Almacén'}
                                                                 </button>
-                                                            </div>
+                                                            ) : p.estado !== 'rechazada' && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isSavingThisBodega}
+                                                                    onClick={() => handleMarcarEnBodega(p)}
+                                                                    className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-blue-50/70 hover:bg-blue-100 text-blue-700 border border-blue-200 shadow-xs transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                                                                    title="Guardar en el sistema que el paquete ya se encuentra físicamente en bodega"
+                                                                >
+                                                                    {isSavingThisBodega ? (
+                                                                        <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                                                                    ) : (
+                                                                        <Building2 className="w-3 h-3 text-blue-600" />
+                                                                    )}
+                                                                    Ya en Bodega
+                                                                </button>
+                                                            )}
                                                         </div>
                                                     )}
                                                 </div>
@@ -1559,18 +1630,23 @@ export function PreAlertsAdmin() {
                                         </div>
                                         <div className="grid grid-cols-2 gap-3">
                                             <button
-                                                onClick={() => handleProcesar(selectedPrealerta, 'procesada')}
+                                                onClick={() => {
+                                                    const target = selectedPrealerta;
+                                                    setSelectedPrealerta(null);
+                                                    openWarehouseModal(target);
+                                                }}
                                                 disabled={procesando}
                                                 className="bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-xl font-medium text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-2 shadow-sm"
                                             >
-                                                <CheckCircle2 className="w-4 h-4" /> Validar / Procesar
+                                                <Package className="w-4 h-4" /> Procesar Warehouse
                                             </button>
                                             <button
-                                                onClick={() => handleProcesar(selectedPrealerta, 'recibido')}
+                                                onClick={() => handleProcesar(selectedPrealerta, selectedPrealerta.estado === 'recibido' ? 'pendiente' : 'recibido')}
                                                 disabled={procesando}
-                                                className="bg-slate-800 hover:bg-slate-900 text-white p-3 rounded-xl font-medium text-sm transition-colors disabled:opacity-50"
+                                                className="bg-slate-800 hover:bg-slate-900 text-white p-3 rounded-xl font-medium text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
                                             >
-                                                Marcar Recibido
+                                                <Building2 className="w-4 h-4" />
+                                                {selectedPrealerta.estado === 'recibido' ? 'Quitar de Bodega' : 'Ya en Bodega'}
                                             </button>
                                             <button
                                                 onClick={() => handleProcesar(selectedPrealerta, 'rechazada')}
