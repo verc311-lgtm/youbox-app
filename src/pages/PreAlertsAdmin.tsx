@@ -88,7 +88,7 @@ export function PreAlertsAdmin() {
     const openWarehouseModal = (p: any) => {
         const pkgInfo = paquetesMap.get(p.tracking?.trim().toUpperCase());
         setWarehousePrealerta(p);
-        setWarehousePeso(pkgInfo?.peso_lbs ? String(pkgInfo.peso_lbs) : '');
+        setWarehousePeso(pkgInfo?.peso_lbs !== undefined && pkgInfo?.peso_lbs !== null ? String(pkgInfo.peso_lbs) : '');
         setWarehouseNotas('');
     };
 
@@ -168,8 +168,8 @@ export function PreAlertsAdmin() {
         e.preventDefault();
         if (!warehousePrealerta) return;
         const pesoNum = parseFloat(warehousePeso);
-        if (isNaN(pesoNum) || pesoNum <= 0) {
-            toast.error('Por favor ingresa un peso válido en libras mayor a 0');
+        if (isNaN(pesoNum) || pesoNum < 0) {
+            toast.error('Por favor ingresa un peso válido en libras (0 o mayor)');
             return;
         }
 
@@ -2274,10 +2274,10 @@ export function PreAlertsAdmin() {
                                     <input
                                         type="number"
                                         step="0.01"
-                                        min="0.01"
+                                        min="0"
                                         required
                                         autoFocus
-                                        placeholder="Ej. 2.5"
+                                        placeholder="Ej. 0 o 2.5"
                                         value={warehousePeso}
                                         onChange={(e) => setWarehousePeso(e.target.value)}
                                         className="block w-full rounded-xl border border-slate-300 pr-12 pl-4 py-2.5 text-base font-extrabold text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
