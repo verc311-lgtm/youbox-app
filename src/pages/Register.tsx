@@ -281,6 +281,14 @@ export function Register() {
             </div>
 
             <div className="relative w-full max-w-lg">
+                <div className="mb-4">
+                    <Link
+                        to="/"
+                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-400 hover:text-white transition-colors"
+                    >
+                        ← Volver al inicio
+                    </Link>
+                </div>
                 <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-8 shadow-2xl">
                     {/* Logo */}
                     <div className="flex flex-col items-center mb-6">

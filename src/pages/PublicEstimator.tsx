@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, Loader2, Trash2, Edit3, Package, ShoppingCart, ArrowLeft, Check, AlertCircle, ChevronDown, Info, MessageCircle } from 'lucide-react';
 
 const DEPARTAMENTOS = [
@@ -146,10 +147,10 @@ export function PublicEstimator() {
             {/* Header */}
             <div className="relative border-b border-white/5 bg-white/3 backdrop-blur-xl">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between">
-                    <a href="https://youboxgt.com" className="flex items-center gap-2 text-white/50 hover:text-white/80 transition-colors text-sm">
+                    <Link to="/" className="flex items-center gap-2 text-white/60 hover:text-white transition-colors text-sm">
                         <ArrowLeft className="w-4 h-4" />
-                        <span>Volver</span>
-                    </a>
+                        <span>Volver al Inicio</span>
+                    </Link>
                     <div className="text-center">
                         <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
                             YouBox <span className="text-blue-400">Smart</span>

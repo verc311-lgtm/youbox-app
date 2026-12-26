@@ -15,7 +15,7 @@ const lazy = <T extends ComponentType<any>>(factory: () => Promise<{ default: T 
       throw err;
     })
   );
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
@@ -47,6 +47,7 @@ const PreAlertsAdmin = lazy(() => import('./pages/PreAlertsAdmin').then(m => ({ 
 const ClientPreAlerts = lazy(() => import('./pages/ClientPreAlerts').then(m => ({ default: m.ClientPreAlerts })));
 const UserDashboard = lazy(() => import('./pages/UserDashboard').then(m => ({ default: m.UserDashboard })));
 const IphoneSales = lazy(() => import('./pages/IphoneSales').then(m => ({ default: m.IphoneSales })));
+const LandingHome = lazy(() => import('./pages/LandingHome').then(m => ({ default: m.LandingHome })));
 
 // Loading Component for Suspense
 const PageLoader = () => (
@@ -56,18 +57,28 @@ const PageLoader = () => (
   </div>
 );
 
-// Protected route wrapper
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+// Root shell: shows public LandingHome on "/" for guests, redirects guest access
+// on protected sub-routes to "/login", and renders authenticated Layout for signed-in users.
+function RootShell() {
   const { user, loading } = useAuth();
+  const location = useLocation();
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-900 flex items-center justify-center">
-        <div className="h-8 w-8 border-2 border-blue-400/30 border-t-blue-400 rounded-full animate-spin" />
+      <div className="min-h-screen bg-[#071526] flex items-center justify-center">
+        <div className="h-8 w-8 border-2 border-[#f6d72d]/30 border-t-[#f6d72d] rounded-full animate-spin" />
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
-  return <>{children}</>;
+
+  if (!user) {
+    if (location.pathname === '/') {
+      return <LandingHome />;
+    }
+    return <Navigate to="/login" replace />;
+  }
+
+  return <Layout />;
 }
 
 // Staff route (Admin, Operador, Facturador)
@@ -124,20 +135,14 @@ function AppRoutes() {
       <Suspense fallback={<PageLoader />}>
         <Routes>
           {/* Public routes */}
+          <Route path="/inicio" element={<LandingHome />} />
           <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
           <Route path="/register" element={user ? <Navigate to="/" replace /> : <Register />} />
           <Route path="/tracking" element={<PublicTracking />} />
           <Route path="/cotizador" element={<PublicEstimator />} />
 
-          {/* Protected routes */}
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <Layout />
-              </ProtectedRoute>
-            }
-          >
+          {/* Root & Protected routes */}
+          <Route path="/" element={<RootShell />}>
             <Route
               index
               element={isClient ? <UserDashboard /> : <Dashboard />}

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Boxes, Search, Loader2, Package, CheckCircle, Truck, WarehouseIcon, AlertCircle, ArrowLeft, Clock } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { format, parseISO } from 'date-fns';
@@ -38,14 +38,15 @@ const TRACKING_STEPS = ['recibido', 'en_bodega', 'listo_consolidar', 'en_transit
 
 export function PublicTracking() {
     const { user } = useAuth();
-    const [query, setQuery] = useState('');
+    const [searchParams] = useSearchParams();
+    const initialCode = searchParams.get('code') || '';
+    const [query, setQuery] = useState(initialCode);
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState<PackageResult | null>(null);
     const [notFound, setNotFound] = useState(false);
 
-    const handleSearch = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const trimmed = query.trim();
+    const runSearch = async (rawCode: string) => {
+        const trimmed = rawCode.trim();
         if (!trimmed) return;
 
         setLoading(true);
@@ -99,6 +100,18 @@ export function PublicTracking() {
         }
     };
 
+    useEffect(() => {
+        if (initialCode) {
+            setQuery(initialCode);
+            runSearch(initialCode);
+        }
+    }, [initialCode]);
+
+    const handleSearch = async (e: React.FormEvent) => {
+        e.preventDefault();
+        await runSearch(query);
+    };
+
     const estadoConf = result ? (ESTADO_CONFIG[result.estado] || ESTADO_CONFIG['recibido']) : null;
     const currentStep = result ? TRACKING_STEPS.indexOf(result.estado) : -1;
 
@@ -119,13 +132,23 @@ export function PublicTracking() {
                         </div>
                         <span className="text-xl font-black text-white tracking-tight">YOUBOX GT</span>
                     </div>
-                    <Link
-                        to={user ? "/" : "/login"}
-                        className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors"
-                    >
-                        <ArrowLeft className="h-4 w-4" />
-                        {user ? "Volver al Dashboard" : "Acceso Clientes"}
-                    </Link>
+                    <div className="flex items-center gap-4">
+                        <Link
+                            to="/"
+                            className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors"
+                        >
+                            <ArrowLeft className="h-4 w-4" />
+                            {user ? "Volver al Dashboard" : "Volver al Inicio"}
+                        </Link>
+                        {!user && (
+                            <Link
+                                to="/login"
+                                className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition"
+                            >
+                                Iniciar Sesión
+                            </Link>
+                        )}
+                    </div>
                 </div>
             </header>
 
