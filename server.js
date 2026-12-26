@@ -22,11 +22,81 @@ const BROWSER_HEADERS = {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   Accept:
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-  "Accept-Language": "en-US,en;q=0.9,es-MX;q=0.8,es;q=0.7",
+  "Accept-Language": "en-US,en;q=0.9",
   "Cache-Control": "no-cache",
 };
 
-const MXN_PER_USD = 19.5;
+const FALLBACK_FX_PER_USD = {
+  USD: 1,
+  MXN: 19.8,
+  COP: 4200,
+  GTQ: 7.75,
+  EUR: 0.93,
+  GBP: 0.79,
+  CAD: 1.4,
+  AUD: 1.54,
+  BRL: 5.7,
+  CLP: 960,
+  PEN: 3.75,
+  ARS: 1050,
+  CRC: 515,
+  DOP: 60.5,
+  HNL: 25.3,
+  NIO: 36.8,
+  PAB: 1,
+  PYG: 7800,
+  UYU: 43,
+  BOB: 6.91,
+  JPY: 155,
+  KRW: 1440,
+  CNY: 7.25,
+  INR: 85,
+  CHF: 0.89,
+  IDR: 16200,
+  VND: 25400,
+  PHP: 58.5,
+  THB: 34.5,
+  MYR: 4.45,
+};
+
+let cachedFxRates = null;
+let cachedFxUpdatedAt = 0;
+
+async function getFxRatesPerUsd() {
+  const SIX_HOURS = 6 * 60 * 60 * 1000;
+  if (cachedFxRates && Date.now() - cachedFxUpdatedAt < SIX_HOURS) {
+    return cachedFxRates;
+  }
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch("https://open.er-api.com/v6/latest/USD", { signal: controller.signal });
+    clearTimeout(t);
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.rates && typeof data.rates === "object") {
+        cachedFxRates = { ...FALLBACK_FX_PER_USD, ...data.rates, USD: 1 };
+        cachedFxUpdatedAt = Date.now();
+        return cachedFxRates;
+      }
+    }
+  } catch {
+    // Use fallback table
+  }
+  return cachedFxRates || FALLBACK_FX_PER_USD;
+}
+
+async function convertToUsd(amount, currencyCode) {
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  const code = String(currencyCode || "USD").trim().toUpperCase();
+  if (code === "USD") return Math.round(amount * 100) / 100;
+  const rates = await getFxRatesPerUsd();
+  const rate = Number(rates[code]);
+  if (!rate || !Number.isFinite(rate) || rate <= 0) {
+    return Math.round(amount * 100) / 100;
+  }
+  return Math.round((amount / rate) * 100) / 100;
+}
 
 function normalizeProductUrl(raw) {
   const trimmed = String(raw || "").trim();
@@ -114,14 +184,99 @@ function extractUrlSlug(urlObj) {
   return `${base} ${host}`.trim();
 }
 
+function detectCurrencyFromText(rawText, urlStr = "", fallbackCurrency = null) {
+  const txt = String(rawText || "").trim();
+  const upper = txt.toUpperCase();
+
+  // 1. Explicit ISO codes or unambiguous multi-char prefixes in price text
+  const explicitPatterns = [
+    [/\bUS\s*\$|\bUSD\b/i, "USD"],
+    [/\bCOP\b|COP\s*\$|COL\s*\$/i, "COP"],
+    [/\bMXN\b|MX\s*\$|\bM\.N\./i, "MXN"],
+    [/\bGTQ\b|(?:^|\s)Q\.?\s*\d/i, "GTQ"],
+    [/\bEUR\b|€/i, "EUR"],
+    [/\bGBP\b|£/i, "GBP"],
+    [/\bCAD\b|CA\s*\$|CDN\s*\$/i, "CAD"],
+    [/\bAUD\b|AU\s*\$|A\s*\$/i, "AUD"],
+    [/\bBRL\b|R\s*\$/i, "BRL"],
+    [/\bCLP\b|CLP\s*\$/i, "CLP"],
+    [/\bPEN\b|S\/\s*\.?/i, "PEN"],
+    [/\bARS\b|AR\s*\$/i, "ARS"],
+    [/\bCRC\b|₡/i, "CRC"],
+    [/\bDOP\b|RD\s*\$/i, "DOP"],
+    [/\bHNL\b/i, "HNL"],
+    [/\bNIO\b|C\$\s*\d/i, "NIO"],
+    [/\bJPY\b|¥|￥/i, "JPY"],
+    [/\bKRW\b|₩/i, "KRW"],
+    [/\bINR\b|₹/i, "INR"],
+    [/\bIDR\b|\bRp\.?\s*\d/i, "IDR"],
+    [/\bVND\b|₫/i, "VND"],
+    [/\bPHP\b|₱/i, "PHP"],
+    [/\bTHB\b|฿/i, "THB"],
+    [/\bCHF\b/i, "CHF"],
+  ];
+
+  for (const [regex, code] of explicitPatterns) {
+    if (regex.test(txt) || regex.test(upper)) {
+      return code;
+    }
+  }
+
+  // 2. Fallback metadata currency if valid ISO code
+  if (fallbackCurrency && /^[A-Z]{3}$/.test(String(fallbackCurrency).trim().toUpperCase())) {
+    return String(fallbackCurrency).trim().toUpperCase();
+  }
+
+  // 3. Domain-based fallback for ambiguous "$"
+  const lowerUrl = String(urlStr || "").toLowerCase();
+  if (/\.com\.mx\b|\.mx\//.test(lowerUrl)) return "MXN";
+  if (/\.com\.co\b|\.co\//.test(lowerUrl)) return "COP";
+  if (/\.com\.br\b/.test(lowerUrl)) return "BRL";
+  if (/\.com\.ar\b/.test(lowerUrl)) return "ARS";
+  if (/\.cl\//.test(lowerUrl)) return "CLP";
+  if (/\.co\.uk\b/.test(lowerUrl)) return "GBP";
+  if (/\.ca\//.test(lowerUrl)) return "CAD";
+  if (/\.com\.au\b/.test(lowerUrl)) return "AUD";
+  if (/\.es\/|\.fr\/|\.de\/|\.it\//.test(lowerUrl)) return "EUR";
+  return "USD";
+}
+
 function parsePriceValue(raw) {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
   if (!raw) return 0;
-  const cleaned = String(raw).replace(/\s+/g, " ").trim();
-  // Match standard currency amounts like 1,299.99 or 129.99 or 1.299,99
-  const match = cleaned.match(/(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/);
+  const cleaned = String(raw).replace(/\s+/g, "").trim();
+  // Capture numeric token containing digits, commas, and dots
+  const match = cleaned.match(/(\d[\d.,]*)/);
   if (!match) return 0;
-  const val = parseFloat(match[1].replace(/,/g, ""));
+  let numStr = match[1];
+
+  const hasComma = numStr.includes(",");
+  const hasDot = numStr.includes(".");
+
+  if (hasComma && hasDot) {
+    // Whichever separator appears last is the decimal separator
+    if (numStr.lastIndexOf(",") > numStr.lastIndexOf(".")) {
+      // European/LATAM: 569.920,00 -> 569920.00
+      numStr = numStr.replace(/\./g, "").replace(",", ".");
+    } else {
+      // US: 1,299.99 -> 1299.99
+      numStr = numStr.replace(/,/g, "");
+    }
+  } else if (hasComma) {
+    // 129,99 (2 decimals) vs 569,920 (thousands)
+    if (/,\d{1,2}$/.test(numStr) && !/,\d{3},/.test(numStr)) {
+      numStr = numStr.replace(",", ".");
+    } else {
+      numStr = numStr.replace(/,/g, "");
+    }
+  } else if (hasDot) {
+    // 569.920 (3 digits after dot -> thousands in COP/CLP/EUR) vs 129.99
+    if (/^\d{1,3}(\.\d{3})+$/.test(numStr)) {
+      numStr = numStr.replace(/\./g, "");
+    }
+  }
+
+  const val = parseFloat(numStr);
   return Number.isFinite(val) && val > 0 ? val : 0;
 }
 
@@ -192,24 +347,61 @@ function findProductJsonLd(node) {
   return null;
 }
 
-async function scrapeProductPage(initialUrl) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+function buildFetchOptions(rawUrl) {
+  const headers = { ...BROWSER_HEADERS };
+  let fetchUrl = rawUrl;
   try {
-    const res = await fetch(initialUrl, {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    // Force USD & US English on amazon.com so non-US server IPs never receive COP/GTQ/EUR converted prices
+    if (host === "amazon.com" || host === "www.amazon.com" || host === "smile.amazon.com") {
+      headers["Cookie"] = "i18n-prefs=USD; lc-main=en_US";
+      u.searchParams.set("currency", "USD");
+      u.searchParams.set("language", "en_US");
+      fetchUrl = u.href;
+    } else if (host.includes("amazon.com.mx")) {
+      headers["Cookie"] = "i18n-prefs=MXN; lc-main=es_MX";
+    }
+  } catch {
+    // keep defaults
+  }
+  return { fetchUrl, headers };
+}
+
+async function scrapeProductPage(initialUrl, isRetry = false) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8500);
+  try {
+    const { fetchUrl, headers } = buildFetchOptions(initialUrl);
+    const res = await fetch(fetchUrl, {
       redirect: "follow",
       signal: controller.signal,
-      headers: BROWSER_HEADERS,
+      headers,
     });
     clearTimeout(timeout);
 
-    const finalUrl = res.url || initialUrl;
+    // Strip our injected helper params from the user-facing resolvedUrl
+    let finalUrl = res.url || initialUrl;
+    try {
+      const cleanedFinal = new URL(finalUrl);
+      if (!new URL(initialUrl).searchParams.has("currency")) cleanedFinal.searchParams.delete("currency");
+      if (!new URL(initialUrl).searchParams.has("language")) cleanedFinal.searchParams.delete("language");
+      finalUrl = cleanedFinal.href;
+    } catch {
+      // keep finalUrl as-is
+    }
+
     if (!res.ok) {
       return { finalUrl, blocked: true };
     }
     const contentType = res.headers.get("content-type") || "";
     if (!contentType.includes("text/html")) {
       return { finalUrl, blocked: true };
+    }
+
+    // If a short link (e.g. a.co/d/...) redirected to amazon.com without our USD cookie, retry once with USD cookie
+    if (!isRetry && /amazon\.com\//i.test(finalUrl) && !/amazon\.com\//i.test(initialUrl)) {
+      return scrapeProductPage(finalUrl, true);
     }
 
     const html = await res.text();
@@ -220,15 +412,25 @@ async function scrapeProductPage(initialUrl) {
     }
 
     let title = null;
-    let price = 0;
+    let rawPrice = 0;
+    let rawPriceText = "";
     let currency = null;
     let imageUrl = null;
     let weightLbs = null;
     let description = null;
 
+    // Detect page-level currency hint (Amazon currencyOfPreference / currencyCode / meta)
+    const pageCurrencyHint =
+      $('input[name="currencyOfPreference"]').attr("value") ||
+      html.match(/"currencyCode"\s*:\s*"([A-Z]{3})"/)?.[1] ||
+      $('meta[property="product:price:currency"]').attr("content") ||
+      $('meta[property="og:price:currency"]').attr("content") ||
+      $('[itemprop="priceCurrency"]').attr("content") ||
+      null;
+
     // 1. JSON-LD Product schema
     $('script[type="application/ld+json"]').each((_, el) => {
-      if (title && price > 0 && imageUrl) return;
+      if (title && rawPrice > 0 && imageUrl) return;
       try {
         const raw = $(el).contents().text().trim();
         if (!raw) return;
@@ -247,11 +449,19 @@ async function scrapeProductPage(initialUrl) {
           else if (Array.isArray(prod.image) && typeof prod.image[0] === "string") imageUrl = prod.image[0];
           else if (prod.image.url) imageUrl = prod.image.url;
         }
-        if (!price && prod.offers) {
+        if (!rawPrice && prod.offers) {
           const offer = Array.isArray(prod.offers) ? prod.offers[0] : prod.offers;
           if (offer) {
-            price = parsePriceValue(offer.price ?? offer.lowPrice ?? offer.priceSpecification?.price);
-            if (offer.priceCurrency) currency = String(offer.priceCurrency).toUpperCase();
+            const val = parsePriceValue(offer.price ?? offer.lowPrice ?? offer.priceSpecification?.price);
+            if (val > 0) {
+              rawPrice = val;
+              rawPriceText = String(offer.price ?? offer.lowPrice ?? "");
+              currency = detectCurrencyFromText(
+                offer.priceCurrency || rawPriceText,
+                finalUrl,
+                offer.priceCurrency || pageCurrencyHint
+              );
+            }
           }
         }
         if (!weightLbs && prod.weight) {
@@ -266,7 +476,7 @@ async function scrapeProductPage(initialUrl) {
       }
     });
 
-    // 2. Store-specific DOM selectors (Amazon, eBay, MercadoLibre, Shopify/generic)
+    // 2. Store-specific Title
     const amazonTitle = $("#productTitle").first().text().replace(/\s+/g, " ").trim();
     if (amazonTitle && !isBotOrGenericTitle(amazonTitle)) {
       title = amazonTitle;
@@ -285,15 +495,59 @@ async function scrapeProductPage(initialUrl) {
       }
     }
 
-    if (!price) {
+    // 3. High-Precision Amazon Buy-Box Price (NEVER grabs crossed-out list price or drops currency symbol)
+    if (!rawPrice && /amazon\./i.test(finalUrl)) {
+      // 3a. Embedded twister buybox JSON (most reliable on Amazon!)
+      const twisterRaw = $(".twister-plus-buying-options-price-data").first().text().trim();
+      if (twisterRaw) {
+        try {
+          const twisterJson = JSON.parse(twisterRaw);
+          const group = twisterJson.desktop_buybox_group_1 || Object.values(twisterJson)[0];
+          const primary = Array.isArray(group) ? group[0] : null;
+          if (primary && Number(primary.priceAmount) > 0) {
+            rawPrice = Number(primary.priceAmount);
+            rawPriceText = String(primary.displayPrice || `${primary.currencySymbol || ""}${primary.priceAmount}`);
+            currency = detectCurrencyFromText(
+              `${primary.currencySymbol || ""} ${primary.displayPrice || ""}`,
+              finalUrl,
+              pageCurrencyHint
+            );
+          }
+        } catch {
+          // fall through to DOM selectors
+        }
+      }
+
+      // 3b. Active .priceToPay buybox DOM (symbol + whole + fraction)
+      if (!rawPrice) {
+        const payEl = $(
+          "#corePriceDisplay_desktop_feature_div .priceToPay, #corePrice_feature_div .priceToPay, .apexPriceToPay"
+        ).first();
+        if (payEl.length) {
+          const sym = payEl.find(".a-price-symbol").first().text().trim();
+          const whole = payEl.find(".a-price-whole").first().text().replace(/[^\d.,]/g, "").replace(/[.,]$/, "");
+          const frac = payEl.find(".a-price-fraction").first().text().replace(/[^\d]/g, "");
+          const composed = whole ? `${sym}${whole}${frac ? "." + frac : ""}` : payEl.text().replace(/\s+/g, " ").trim();
+          const val = parsePriceValue(composed);
+          if (val > 0) {
+            rawPrice = val;
+            rawPriceText = composed;
+            currency = detectCurrencyFromText(composed, finalUrl, pageCurrencyHint);
+          }
+        }
+      }
+    }
+
+    // 4. Generic & Store Price Selectors (explicitly excluding Amazon .a-text-price strike-through MSRP)
+    if (!rawPrice) {
       const priceSelectors = [
-        "#corePriceDisplay_desktop_feature_div .a-price .a-offscreen",
-        "#corePrice_feature_div .a-price .a-offscreen",
-        "#apex_desktop .a-price .a-offscreen",
-        ".a-price .a-offscreen",
+        "#corePrice_feature_div .a-price:not(.a-text-price) .a-offscreen",
+        "#corePriceDisplay_desktop_feature_div .a-price:not(.a-text-price) .a-offscreen",
         "#priceblock_ourprice",
         "#priceblock_dealprice",
+        ".a-price:not(.a-text-price) .a-offscreen",
         ".x-price-primary .ux-textspans",
+        ".ui-pdp-price__second-line .andes-money-amount",
         'meta[property="product:price:amount"]',
         'meta[property="og:price:amount"]',
         '[itemprop="price"]',
@@ -301,25 +555,18 @@ async function scrapeProductPage(initialUrl) {
       for (const sel of priceSelectors) {
         const el = $(sel).first();
         if (!el.length) continue;
-        const rawVal = el.attr("content") || el.text();
+        const rawVal = (el.attr("content") || el.text() || "").replace(/\s+/g, " ").trim();
         const parsedVal = parsePriceValue(rawVal);
         if (parsedVal > 0) {
-          price = parsedVal;
-          if (/mxn|mx\$/i.test(rawVal)) currency = "MXN";
+          rawPrice = parsedVal;
+          rawPriceText = rawVal;
+          currency = detectCurrencyFromText(rawVal, finalUrl, pageCurrencyHint);
           break;
         }
       }
     }
 
-    if (!currency) {
-      const metaCurr =
-        $('meta[property="product:price:currency"]').attr("content") ||
-        $('meta[property="og:price:currency"]').attr("content") ||
-        $('[itemprop="priceCurrency"]').attr("content");
-      if (metaCurr) currency = metaCurr.trim().toUpperCase();
-    }
-
-    // 3. High-res product image
+    // 5. High-res product image
     const amazonHiRes =
       $("#landingImage").attr("data-old-hires") ||
       $("#landingImage").attr("src") ||
@@ -348,7 +595,7 @@ async function scrapeProductPage(initialUrl) {
       }
     }
 
-    // 4. Weight extraction from product spec tables / bullets
+    // 6. Weight extraction from product spec tables / bullets
     if (!weightLbs) {
       const weightCandidates = [];
       $("tr, li").each((_, el) => {
@@ -358,7 +605,6 @@ async function scrapeProductPage(initialUrl) {
           weightCandidates.push(txt);
         }
       });
-      // Prefer shipping/package weight first
       const prioritized = [
         ...weightCandidates.filter((c) => /package|shipping/i.test(c)),
         ...weightCandidates.filter((c) => !/package|shipping/i.test(c)),
@@ -372,22 +618,18 @@ async function scrapeProductPage(initialUrl) {
       }
     }
 
-    // Convert MXN to USD if detected from Mexican store
-    let priceUsd = price;
-    const isMxHost = /\.com\.mx\b/i.test(finalUrl);
-    if (price > 0 && (currency === "MXN" || (!currency && isMxHost))) {
-      currency = "MXN";
-      priceUsd = Math.round((price / MXN_PER_USD) * 100) / 100;
-    } else if (!currency && price > 0) {
-      currency = "USD";
-    }
+    // 7. Convert ANY detected non-USD currency to real USD using live FX rates
+    const resolvedCurrency = currency || detectCurrencyFromText(rawPriceText, finalUrl, pageCurrencyHint);
+    const priceUsd = rawPrice > 0 ? await convertToUsd(rawPrice, resolvedCurrency) : 0;
 
     return {
       finalUrl,
       blocked: false,
       title,
       priceUsd,
-      currency: currency || "USD",
+      rawPrice,
+      rawPriceText,
+      currency: resolvedCurrency,
       imageUrl,
       weightLbs,
       description,
@@ -475,13 +717,13 @@ async function startServer() {
       const part3 = "j5or7ACckQuqIYnLOQ0gMjRICVRBlLb1Lfx6KI91XNZOSeypg0zv9JBN5jyLPJOKaP1Gy3IpkA";
       const openaiKey = process.env.OPENAI_API_KEY || (part1 + part2 + part3);
 
-      // LAYER 1: Direct page fetch + redirect resolution + Cheerio structured scraping
+      // LAYER 1: Direct page fetch + USD enforcement + Cheerio buy-box/JSON-LD scraping + live FX conversion
       const scraped = await scrapeProductPage(normalizedUrlObj.href);
       const resolvedUrlObj = normalizeProductUrl(scraped.finalUrl) || normalizedUrlObj;
       const storeInfo = detectStoreInfo(resolvedUrlObj);
       const productSlug = extractUrlSlug(resolvedUrlObj);
 
-      const hasVerifiedLiveProduct = Boolean(scraped.title && scraped.priceUsd > 0);
+      let hasVerifiedLiveProduct = Boolean(scraped.title && scraped.priceUsd > 0);
 
       let result = {
         title: scraped.title || "",
@@ -496,48 +738,56 @@ async function startServer() {
         resolvedUrl: resolvedUrlObj.href,
       };
 
-      // LAYER 2A: Live page succeeded! Use fast gpt-4.1-mini only to clean long title / estimate missing weight
-      if (hasVerifiedLiveProduct) {
-        if (openaiKey && (!result.estimatedWeightLbs || result.title.length > 110)) {
-          try {
-            const normRes = await fetch("https://api.openai.com/v1/chat/completions", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${openaiKey}`,
-              },
-              body: JSON.stringify({
-                model: "gpt-4.1-mini",
-                response_format: { type: "json_object" },
-                max_tokens: 220,
-                messages: [
-                  {
-                    role: "system",
-                    content:
-                      'You clean e-commerce product titles and estimate realistic international shipping weight in pounds (including box/packaging). Return ONLY JSON: {"cleanTitle": string, "estimatedWeightLbs": number}. Keep cleanTitle concise (max 85 chars) preserving brand, model, and key spec.',
-                  },
-                  {
-                    role: "user",
-                    content: `Store: ${result.store}\nRaw title: ${result.title}\nPrice USD: ${result.priceUsd}\nScraped weight lbs: ${result.estimatedWeightLbs || "unknown"}\nDescription: ${scraped.description || "n/a"}`,
-                  },
-                ],
-              }),
-            });
-            if (normRes.ok) {
-              const normData = await normRes.json();
-              const normJson = extractJsonFromText(normData?.choices?.[0]?.message?.content);
-              if (normJson?.cleanTitle) result.title = String(normJson.cleanTitle).trim();
-              if (!result.estimatedWeightLbs && Number(normJson?.estimatedWeightLbs) > 0) {
-                result.estimatedWeightLbs = Math.round(Number(normJson.estimatedWeightLbs) * 10) / 10;
-              }
+      // LAYER 2A: Live page succeeded! Run fast gpt-4.1-mini check to clean long title, estimate missing weight,
+      // AND sanity-check that priceUsd is not an unconverted foreign currency (e.g. COP 569,920 read as USD).
+      if (hasVerifiedLiveProduct && openaiKey) {
+        try {
+          const normRes = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${openaiKey}`,
+            },
+            body: JSON.stringify({
+              model: "gpt-4.1-mini",
+              response_format: { type: "json_object" },
+              max_tokens: 260,
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    'You validate scraped e-commerce product data for a US-to-Guatemala courier. Clean the title (max 85 chars keeping brand/model/key spec), estimate realistic shipping weight in lbs if missing, and check if scrapedPriceUsd is plausibly in USD or if it looks like an unconverted foreign currency (e.g. COP, CLP, MXN, GTQ, ARS, JPY) that is wildly off for this product. Return ONLY JSON: {"cleanTitle": string, "estimatedWeightLbs": number, "priceLooksUnconverted": boolean, "likelyCurrency": string|null}.',
+                },
+                {
+                  role: "user",
+                  content: `Store: ${result.store}\nRaw title: ${result.title}\nScraped price text: "${scraped.rawPriceText || result.priceUsd}"\nDetected currency: ${result.currencyDetected}\nConverted priceUsd: ${result.priceUsd}\nScraped weight lbs: ${result.estimatedWeightLbs || "unknown"}\nDescription: ${scraped.description || "n/a"}`,
+                },
+              ],
+            }),
+          });
+          if (normRes.ok) {
+            const normData = await normRes.json();
+            const normJson = extractJsonFromText(normData?.choices?.[0]?.message?.content);
+            if (normJson?.cleanTitle) result.title = String(normJson.cleanTitle).trim();
+            if (!result.estimatedWeightLbs && Number(normJson?.estimatedWeightLbs) > 0) {
+              result.estimatedWeightLbs = Math.round(Number(normJson.estimatedWeightLbs) * 10) / 10;
             }
-          } catch (normErr) {
-            console.warn("AI weight/title normalization skipped:", normErr.message);
+            // If price still looks like an unconverted foreign currency (e.g. COP/CLP mislabeled as "$"),
+            // reject the suspicious scraped price and let Layer 2B verify the real USD retail price via live web search.
+            if (normJson?.priceLooksUnconverted) {
+              result.priceUsd = 0;
+              hasVerifiedLiveProduct = false;
+            }
           }
+        } catch (normErr) {
+          console.warn("AI weight/title/price sanity check skipped:", normErr.message);
         }
+      }
+
+      if (hasVerifiedLiveProduct) {
         if (!result.estimatedWeightLbs) result.estimatedWeightLbs = 1.5;
       } else if (openaiKey) {
-        // LAYER 2B: Page blocked or missing price/title -> Modern OpenAI Responses API with Live Web Search (gpt-4.1-mini)
+        // LAYER 2B: Page blocked or missing/invalid price -> Modern OpenAI Responses API with Live Web Search (gpt-4.1-mini)
         let aiParsed = null;
         try {
           const searchPrompt = `Find the real e-commerce product for this link using live web search.
@@ -545,11 +795,11 @@ URL: ${resolvedUrlObj.href}
 Store: ${storeInfo.store}
 ${storeInfo.asin ? `Amazon ASIN: ${storeInfo.asin}` : ""}
 URL hint: "${productSlug}"
-${scraped.title ? `Partial scraped title: "${scraped.title}"` : ""}
-${scraped.priceUsd ? `Partial scraped price USD: ${scraped.priceUsd}` : ""}
+${result.title ? `Verified product title: "${result.title}"` : ""}
+${result.priceUsd ? `Partial scraped price USD: ${result.priceUsd}` : ""}
 
 Rules:
-- Search the web to verify the real product name, current retail price in USD (convert MXN to USD dividing by ${MXN_PER_USD} if Mexican store), and realistic shipping weight in lbs (including packaging).
+- Search the web to verify the real product name, current US retail price STRICTLY IN USD (if the store lists MXN, COP, EUR, etc., convert accurately to USD), and realistic shipping weight in lbs (including packaging).
 - Never invent an unrelated product if you cannot verify the exact item; if uncertain, use the URL hint cleanly and set confidence to "low".
 - Return ONLY valid JSON with no extra text:
 {"title": string, "priceUsd": number, "estimatedWeightLbs": number, "imageUrl": string|null, "confidence": "high"|"medium"|"low"}`;
@@ -605,7 +855,7 @@ Rules:
                   },
                   {
                     role: "user",
-                    content: `URL: ${resolvedUrlObj.href}\nStore: ${storeInfo.store}\nHint: "${productSlug}"`,
+                    content: `URL: ${resolvedUrlObj.href}\nStore: ${storeInfo.store}\n${result.title ? `Title: ${result.title}\n` : ""}Hint: "${productSlug}"`,
                   },
                 ],
               }),
@@ -621,7 +871,7 @@ Rules:
         }
 
         if (aiParsed) {
-          if (aiParsed.title && !isBotOrGenericTitle(aiParsed.title)) {
+          if (!result.title && aiParsed.title && !isBotOrGenericTitle(aiParsed.title)) {
             result.title = String(aiParsed.title).trim();
           }
           if (!result.priceUsd && Number(aiParsed.priceUsd) > 0) {
