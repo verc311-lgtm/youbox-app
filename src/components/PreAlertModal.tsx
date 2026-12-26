@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
     X,
     Upload,
@@ -283,6 +284,28 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
             scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
         }
     }, [error]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !loading) {
+                if (showConditionsModal) {
+                    setShowConditionsModal(false);
+                } else {
+                    onClose();
+                }
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+
+        return () => {
+            document.body.style.overflow = prevOverflow;
+            window.removeEventListener('keydown', onKeyDown);
+        };
+    }, [isOpen, loading, showConditionsModal, onClose]);
 
     useEffect(() => {
         if (isOpen) {
@@ -620,59 +643,59 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
         }
     };
 
-    if (!isOpen) return null;
+    if (!isOpen || typeof document === 'undefined') return null;
 
     const isSuccess = savedTrackings.length > 0;
 
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4">
+    return createPortal(
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4">
             <div
                 className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
                 onClick={!loading ? onClose : undefined}
             />
 
-            <div className="relative bg-white w-full max-w-5xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[93vh] border border-slate-200/80 animate-in zoom-in-95 duration-200">
+            <div className="relative bg-white w-full max-w-5xl rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] border border-slate-200/80 animate-in zoom-in-95 duration-200">
                 {/* ─── TOP HEADER ──────────────────────────────────────────────── */}
-                <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white sticky top-0 z-20">
-                    <div className="flex items-center gap-3 min-w-0">
-                        <div className="h-10 w-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/25 shrink-0">
-                            <FileUp className="h-5 w-5" />
+                <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3 bg-white shrink-0 z-20">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="h-9 w-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/25 shrink-0">
+                            <FileUp className="h-4.5 w-4.5" />
                         </div>
                         <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+                                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
                                     Pre-Alertar Paquetes
                                 </h3>
                                 {!isSuccess && (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-700">
                                         <Package className="h-3 w-3" />
                                         {items.length} {items.length === 1 ? 'tracking' : 'trackings'}
                                     </span>
                                 )}
                             </div>
-                            <p className="text-xs text-slate-500 truncate">
+                            <p className="text-[11px] text-slate-500 truncate hidden sm:block">
                                 Agrega uno o varios trackings con sus facturas y firma una sola vez.
                             </p>
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5 shrink-0">
                         {/* Compact Client Pill */}
-                        <div className="hidden sm:flex items-center gap-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 px-3.5 py-1.5">
+                        <div className="hidden sm:flex items-center gap-2.5 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-1">
                             <div>
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+                                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 leading-none">
                                     Casillero
                                 </p>
                                 <p className="text-xs font-extrabold text-blue-700 leading-tight mt-0.5">
                                     {user?.locker_id || 'N/A'}
                                 </p>
                             </div>
-                            <div className="h-6 w-px bg-slate-200" />
+                            <div className="h-5 w-px bg-slate-200" />
                             <div>
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">
+                                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 leading-none">
                                     Cliente
                                 </p>
-                                <p className="text-xs font-bold text-slate-800 leading-tight mt-0.5 max-w-[160px] truncate">
+                                <p className="text-xs font-bold text-slate-800 leading-tight mt-0.5 max-w-[150px] truncate">
                                     {user?.nombre} {user?.apellido}
                                 </p>
                             </div>
@@ -682,7 +705,7 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                             type="button"
                             onClick={onClose}
                             disabled={loading}
-                            className="h-9 w-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors disabled:opacity-50 cursor-pointer"
+                            className="h-8 w-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors disabled:opacity-50 cursor-pointer"
                             aria-label="Cerrar"
                         >
                             <X className="h-4 w-4" />
@@ -692,7 +715,7 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
 
                 {/* ─── BODY ────────────────────────────────────────────────────── */}
                 {isSuccess ? (
-                    <div className="p-8 sm:p-12 overflow-y-auto flex flex-col items-center justify-center text-center">
+                    <div className="p-8 sm:p-10 overflow-y-auto flex flex-col items-center justify-center text-center">
                         <div className="h-16 w-16 bg-emerald-100 rounded-full flex items-center justify-center mb-4 text-emerald-600 shadow-sm">
                             <CheckCircle2 className="h-9 w-9" />
                         </div>
@@ -736,10 +759,13 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                         </div>
                     </div>
                 ) : (
-                    <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-                        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto bg-slate-50/60 p-4 sm:p-6">
+                    <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+                        <div
+                            ref={scrollContainerRef}
+                            className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col bg-slate-50/60 p-3.5 sm:p-4 lg:p-5"
+                        >
                             {/* Mobile Client Info Strip */}
-                            <div className="sm:hidden bg-white p-3 rounded-2xl border border-slate-200/80 flex items-center justify-between mb-4">
+                            <div className="sm:hidden bg-white p-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between mb-3 shrink-0">
                                 <div>
                                     <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Tu Casillero</p>
                                     <p className="text-sm font-extrabold text-blue-700">{user?.locker_id}</p>
@@ -751,16 +777,16 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                             </div>
 
                             {error && (
-                                <div className="mb-4 bg-red-50 border border-red-200 text-red-700 p-3.5 rounded-2xl text-xs sm:text-sm font-medium flex items-start gap-2.5">
-                                    <AlertCircle className="h-5 w-5 shrink-0 text-red-500 mt-0.5" />
+                                <div className="mb-3 bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-xs sm:text-sm font-medium flex items-start gap-2 shrink-0">
+                                    <AlertCircle className="h-4.5 w-4.5 shrink-0 text-red-500 mt-0.5" />
                                     <p>{error}</p>
                                 </div>
                             )}
 
                             {/* ─── 2-COLUMN REORGANIZED WORKSPACE ──────────── */}
-                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:flex-1 lg:min-h-0">
                                 {/* LEFT COLUMN (7 cols): Multi-Tracking Cards */}
-                                <div className="lg:col-span-7 space-y-3.5">
+                                <div className="lg:col-span-7 flex flex-col gap-3 lg:min-h-0 lg:overflow-y-auto lg:pr-1.5 custom-scrollbar">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div>
                                             <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
@@ -1036,7 +1062,7 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                                         type="button"
                                         onClick={addItem}
                                         disabled={loading}
-                                        className="w-full py-3 px-4 rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50/40 hover:bg-blue-50 hover:border-blue-400 text-blue-700 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+                                        className="w-full py-2.5 px-4 rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50/40 hover:bg-blue-50 hover:border-blue-400 text-blue-700 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                                     >
                                         <Plus className="h-4 w-4" />
                                         Agregar otro tracking y factura
@@ -1044,9 +1070,9 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                                 </div>
 
                                 {/* RIGHT COLUMN (5 cols): Summary, Insurance Instructions & Single Signature */}
-                                <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-0">
+                                <div className="lg:col-span-5 flex flex-col gap-3 lg:min-h-0 lg:overflow-y-auto lg:pr-0.5 custom-scrollbar">
                                     {/* Summary & Coverage Card */}
-                                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs space-y-3">
+                                    <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-xs space-y-2.5">
                                         <div className="flex items-center justify-between">
                                             <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
                                                 2. Resumen y Cobertura
@@ -1056,28 +1082,28 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                                             </span>
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2.5">
-                                            <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-2.5">
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2">
                                                 <p className="text-[10px] font-bold uppercase text-slate-400">Valor declarado</p>
-                                                <p className="text-base font-extrabold text-slate-900 mt-0.5">
-                                                    ${summary.totalValor.toFixed(2)} <span className="text-[11px] font-bold text-slate-400">USD</span>
+                                                <p className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
+                                                    ${summary.totalValor.toFixed(2)} <span className="text-[10px] font-bold text-slate-400">USD</span>
                                                 </p>
                                             </div>
-                                            <div className={`rounded-xl border p-2.5 ${summary.insuredCount > 0 ? 'bg-blue-50/70 border-blue-200' : 'bg-slate-50 border-slate-200/70'}`}>
+                                            <div className={`rounded-xl border px-3 py-2 ${summary.insuredCount > 0 ? 'bg-blue-50/70 border-blue-200' : 'bg-slate-50 border-slate-200/70'}`}>
                                                 <p className="text-[10px] font-bold uppercase text-slate-500">Prima Seguro (5%)</p>
-                                                <p className={`text-base font-extrabold mt-0.5 ${summary.insuredCount > 0 ? 'text-blue-700' : 'text-slate-700'}`}>
-                                                    ${summary.totalSeguro.toFixed(2)} <span className="text-[11px] font-bold opacity-70">USD</span>
+                                                <p className={`text-sm sm:text-base font-extrabold mt-0.5 ${summary.insuredCount > 0 ? 'text-blue-700' : 'text-slate-700'}`}>
+                                                    ${summary.totalSeguro.toFixed(2)} <span className="text-[10px] font-bold opacity-70">USD</span>
                                                 </p>
                                             </div>
                                         </div>
 
                                         {summary.insuredCount > 0 ? (
-                                            <div className="bg-amber-50 text-amber-900 p-3 rounded-xl text-[11px] border border-amber-200 leading-relaxed">
-                                                <strong className="block mb-1">
-                                                    INSTRUCCIONES DE PAGO ({summary.insuredCount} {summary.insuredCount === 1 ? 'paquete asegurado' : 'paquetes asegurados'}):
+                                            <div className="bg-amber-50 text-amber-900 p-2.5 rounded-xl text-[11px] border border-amber-200 leading-snug">
+                                                <strong className="block mb-0.5">
+                                                    INSTRUCCIONES DE PAGO ({summary.insuredCount} {summary.insuredCount === 1 ? 'asegurado' : 'asegurados'}):
                                                 </strong>
-                                                • <b>Banco Industrial Quetzales:</b> 2583245172 (Victor Rosado)<br />
-                                                • <b>Banco Industrial Dólares:</b> 2583245230 (Victor Rosado)<br />
+                                                • <b>Banco Industrial Q:</b> 2583245172 (Victor Rosado)<br />
+                                                • <b>Banco Industrial $:</b> 2583245230 (Victor Rosado)<br />
                                                 • Envía tu comprobante por WhatsApp al registrar tus pre-alertas.
                                             </div>
                                         ) : (
@@ -1091,7 +1117,7 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                                     </div>
 
                                     {/* Legal Constancia + Signature Pad */}
-                                    <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs space-y-3">
+                                    <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-xs space-y-2.5">
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                                                 <FileText className="w-4 h-4 text-blue-600" />
@@ -1107,13 +1133,13 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                                             </button>
                                         </div>
 
-                                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                                        <p className="text-[11px] text-slate-500 leading-snug">
                                             Tu firma digital aplica para {items.length === 1 ? 'este paquete' : `los ${items.length} paquetes`} y genera su constancia oficial en PDF.
                                         </p>
 
                                         {/* Signature Pad */}
                                         <div>
-                                            <div className="flex items-center justify-between mb-1.5">
+                                            <div className="flex items-center justify-between mb-1">
                                                 <span className="text-xs font-bold text-slate-700">
                                                     Firma del Cliente: <span className="text-red-500">*</span>
                                                 </span>
@@ -1126,19 +1152,20 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                                                 )}
                                             </div>
                                             <SignaturePad
+                                                heightClass="h-24"
                                                 onSave={setSignature}
                                                 onClear={() => setSignature(null)}
                                             />
                                         </div>
 
                                         {/* Checkbox Acepto */}
-                                        <label className="flex items-start gap-2.5 cursor-pointer pt-1 group">
+                                        <label className="flex items-start gap-2 cursor-pointer group">
                                             <input
                                                 type="checkbox"
                                                 required
                                                 checked={aceptoTerminos}
                                                 onChange={(e) => setAceptoTerminos(e.target.checked)}
-                                                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 transition-all cursor-pointer"
+                                                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 transition-all cursor-pointer shrink-0"
                                             />
                                             <span className="text-[11px] font-medium text-slate-700 group-hover:text-blue-600 transition-colors leading-snug">
                                                 He leído, comprendo y <strong className="font-bold text-slate-900">acepto las condiciones operativas y de cobertura de YOUBOXGT</strong> establecidas en la Constancia de Prealerta.
@@ -1150,7 +1177,7 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                         </div>
 
                         {/* ─── STICKY FOOTER ACTION BAR ────────────────────────── */}
-                        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200/80 bg-white flex flex-col sm:flex-row items-center justify-between gap-3 sticky bottom-0 z-20">
+                        <div className="px-4 sm:px-5 py-3 border-t border-slate-200/80 bg-white flex flex-col sm:flex-row items-center justify-between gap-2.5 shrink-0 z-20">
                             <div className="text-xs text-slate-500 flex items-center gap-2">
                                 {loading && progressText ? (
                                     <span className="font-bold text-blue-700 inline-flex items-center gap-1.5">
@@ -1169,14 +1196,14 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                                     type="button"
                                     onClick={onClose}
                                     disabled={loading}
-                                    className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-bold text-slate-600 transition-colors disabled:opacity-50 cursor-pointer"
+                                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-bold text-slate-600 transition-colors disabled:opacity-50 cursor-pointer"
                                 >
                                     Cancelar
                                 </button>
                                 <button
                                     type="submit"
                                     disabled={loading}
-                                    className="flex-1 sm:flex-initial bg-blue-700 hover:bg-blue-800 text-white font-bold py-2.5 px-6 rounded-xl transition-all shadow-md shadow-blue-700/20 active:scale-[0.98] flex items-center justify-center gap-2 text-xs sm:text-sm disabled:opacity-70 disabled:active:scale-100 cursor-pointer"
+                                    className="flex-1 sm:flex-initial bg-blue-700 hover:bg-blue-800 text-white font-bold py-2 px-5 rounded-xl transition-all shadow-md shadow-blue-700/20 active:scale-[0.98] flex items-center justify-center gap-2 text-xs sm:text-sm disabled:opacity-70 disabled:active:scale-100 cursor-pointer"
                                 >
                                     {loading ? (
                                         <>
@@ -1200,8 +1227,8 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
 
             {/* MODAL DE TÉRMINOS Y CONDICIONES (CONSTANCIA DE PREALERTA) */}
             {showConditionsModal && (
-                <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
-                    <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200">
+                <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white w-full max-w-2xl rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-2rem)] border border-slate-200">
                         {/* Header del documento */}
                         <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50 sticky top-0 z-10">
                             <div>
@@ -1338,6 +1365,7 @@ export function PreAlertModal({ isOpen, onClose }: PreAlertModalProps) {
                     </div>
                 </div>
             )}
-        </div>
+        </div>,
+        document.body
     );
 }

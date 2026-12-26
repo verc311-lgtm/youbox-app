@@ -3,9 +3,10 @@ import React, { useRef, useEffect, useState } from 'react';
 interface SignaturePadProps {
     onSave: (dataUrl: string) => void;
     onClear: () => void;
+    heightClass?: string;
 }
 
-export function SignaturePad({ onSave, onClear }: SignaturePadProps) {
+export function SignaturePad({ onSave, onClear, heightClass = 'h-32' }: SignaturePadProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [isDrawing, setIsDrawing] = useState(false);
     const [isEmpty, setIsEmpty] = useState(true);
@@ -23,7 +24,7 @@ export function SignaturePad({ onSave, onClear }: SignaturePadProps) {
         const dpr = window.devicePixelRatio || 1;
         const rect = canvas.getBoundingClientRect();
         canvas.width = (rect.width || 300) * dpr;
-        canvas.height = (rect.height || 128) * dpr;
+        canvas.height = (rect.height || 100) * dpr;
         ctx.scale(dpr, dpr);
 
         // Set line style
@@ -103,7 +104,7 @@ export function SignaturePad({ onSave, onClear }: SignaturePadProps) {
     };
 
     return (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
             <div className="relative border-2 border-slate-200 rounded-xl bg-white overflow-hidden touch-none">
                 <canvas
                     ref={canvasRef}
@@ -114,7 +115,7 @@ export function SignaturePad({ onSave, onClear }: SignaturePadProps) {
                     onTouchStart={startDrawing}
                     onTouchMove={draw}
                     onTouchEnd={stopDrawing}
-                    className="w-full h-32 cursor-crosshair"
+                    className={`w-full ${heightClass} cursor-crosshair block`}
                 />
                 {isEmpty && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-300 text-sm">
@@ -125,7 +126,7 @@ export function SignaturePad({ onSave, onClear }: SignaturePadProps) {
             <button
                 type="button"
                 onClick={clear}
-                className="text-xs font-bold text-slate-500 hover:text-red-600 transition-colors uppercase tracking-wider"
+                className="text-[11px] font-bold text-slate-500 hover:text-red-600 transition-colors uppercase tracking-wider cursor-pointer"
             >
                 Limpiar Firma
             </button>
