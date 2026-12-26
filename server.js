@@ -310,12 +310,21 @@ function isBotOrGenericTitle(title) {
   if (t.length < 4) return true;
   const badSignals = [
     "robot check",
+    "robot or human",
+    "are you a human",
+    "verify you are human",
+    "human verification",
+    "pardon our interruption",
+    "security check",
+    "checking your browser",
     "sorry! something went wrong",
+    "something went wrong",
     "access denied",
+    "access to this page has been denied",
     "just a moment",
     "attention required",
-    "verify you are human",
     "captcha",
+    "enable javascript",
     "page not found",
     "404",
     "amazon.com: online shopping",
@@ -324,7 +333,7 @@ function isBotOrGenericTitle(title) {
     "ebay: electronics, cars",
     "shein",
   ];
-  return badSignals.some((sig) => t === sig || (sig.length > 8 && t.includes(sig)));
+  return badSignals.some((sig) => t === sig || (sig.length > 6 && t.includes(sig)));
 }
 
 function findProductJsonLd(node) {
@@ -347,12 +356,149 @@ function findProductJsonLd(node) {
   return null;
 }
 
+async function resolveShortLink(rawUrl) {
+  const controller = new AbortController();
+  const t = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(rawUrl, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: BROWSER_HEADERS,
+    });
+    clearTimeout(t);
+    return res.url || rawUrl;
+  } catch {
+    clearTimeout(t);
+    return rawUrl;
+  }
+}
+
+async function fetchViaRainforest(asin, isMx = false) {
+  const apiKey = process.env.RAINFOREST_API_KEY;
+  if (!apiKey || !asin) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 14000);
+  try {
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      type: "product",
+      amazon_domain: isMx ? "amazon.com.mx" : "amazon.com",
+      asin,
+      customer_zipcode: isMx ? "30700" : "78041",
+    });
+    const res = await fetch(`https://api.rainforestapi.com/request?${params.toString()}`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const p = data?.product;
+    if (!p?.title) return null;
+
+    const rawPriceObj =
+      p.buybox_winner?.price ||
+      p.buybox_winner?.rrp ||
+      p.price ||
+      p.more_buying_choices?.[0]?.price ||
+      null;
+    const rawVal = parsePriceValue(rawPriceObj?.value ?? rawPriceObj?.raw);
+    const currency = detectCurrencyFromText(
+      rawPriceObj?.currency || rawPriceObj?.symbol || rawPriceObj?.raw || "",
+      isMx ? "https://www.amazon.com.mx" : "https://www.amazon.com",
+      rawPriceObj?.currency || (isMx ? "MXN" : "USD")
+    );
+    const priceUsd = rawVal > 0 ? await convertToUsd(rawVal, currency) : 0;
+
+    let weightLbs = parseWeightToLbs(p.weight);
+    if (!weightLbs && Array.isArray(p.specifications)) {
+      const weightSpec = p.specifications.find((s) =>
+        /(?:package|shipping|item)?\s*weight|peso/i.test(String(s?.name || ""))
+      );
+      if (weightSpec?.value) weightLbs = parseWeightToLbs(weightSpec.value);
+    }
+
+    return {
+      title: String(p.title).trim(),
+      priceUsd,
+      currency,
+      imageUrl: p.main_image?.link || p.images?.[0]?.link || null,
+      weightLbs,
+      description: p.feature_bullets_flat || p.description || null,
+      provider: "rainforest",
+    };
+  } catch (err) {
+    clearTimeout(timeout);
+    console.warn("Rainforest API lookup failed:", err.message);
+    return null;
+  }
+}
+
+async function fetchViaSerpApiAmazon(asin, isMx = false) {
+  const apiKey = process.env.SERPAPI_KEY;
+  if (!apiKey || !asin) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 14000);
+  try {
+    const params = new URLSearchParams({
+      engine: "amazon_product",
+      asin,
+      amazon_domain: isMx ? "amazon.com.mx" : "amazon.com",
+      delivery_zip: isMx ? "30700" : "78041",
+      api_key: apiKey,
+    });
+    const res = await fetch(`https://serpapi.com/search.json?${params.toString()}`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const p = data?.product_results;
+    if (!p?.title) return null;
+
+    const rawVal = parsePriceValue(p.extracted_price ?? p.price);
+    const currency = detectCurrencyFromText(
+      String(p.price || ""),
+      isMx ? "https://www.amazon.com.mx" : "https://www.amazon.com",
+      isMx ? "MXN" : "USD"
+    );
+    const priceUsd = rawVal > 0 ? await convertToUsd(rawVal, currency) : 0;
+
+    let weightLbs = null;
+    const prodInfo = p.product_information || p.product_details || {};
+    if (prodInfo && typeof prodInfo === "object") {
+      for (const [k, v] of Object.entries(prodInfo)) {
+        if (/(?:package|shipping|item)?\s*weight|peso/i.test(k)) {
+          weightLbs = parseWeightToLbs(v);
+          if (weightLbs) break;
+        }
+      }
+    }
+
+    return {
+      title: String(p.title).trim(),
+      priceUsd,
+      currency,
+      imageUrl: p.thumbnails?.[0] || p.images?.[0] || null,
+      weightLbs,
+      description: p.description || null,
+      provider: "serpapi",
+    };
+  } catch (err) {
+    clearTimeout(timeout);
+    console.warn("SerpApi Amazon lookup failed:", err.message);
+    return null;
+  }
+}
+
 function buildFetchOptions(rawUrl) {
   const headers = { ...BROWSER_HEADERS };
   let fetchUrl = rawUrl;
+  let isMxUrl = false;
   try {
     const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase();
+    isMxUrl = host.endsWith(".mx") || host.includes(".com.mx");
     // Force USD & US English on amazon.com so non-US server IPs never receive COP/GTQ/EUR converted prices
     if (host === "amazon.com" || host === "www.amazon.com" || host === "smile.amazon.com") {
       headers["Cookie"] = "i18n-prefs=USD; lc-main=en_US";
@@ -365,14 +511,29 @@ function buildFetchOptions(rawUrl) {
   } catch {
     // keep defaults
   }
-  return { fetchUrl, headers };
+
+  // Optional 100%-reliable US/MX residential proxy via ScraperAPI for ALL stores (Amazon, Walmart, BestBuy, Shein, etc.)
+  const scraperApiKey = process.env.SCRAPER_API_KEY;
+  let viaProxy = false;
+  if (scraperApiKey) {
+    const proxyParams = new URLSearchParams({
+      api_key: scraperApiKey,
+      url: fetchUrl,
+      country_code: isMxUrl ? "mx" : "us",
+      keep_headers: "true",
+    });
+    fetchUrl = `https://api.scraperapi.com/?${proxyParams.toString()}`;
+    viaProxy = true;
+  }
+
+  return { fetchUrl, headers, viaProxy };
 }
 
 async function scrapeProductPage(initialUrl, isRetry = false) {
+  const { fetchUrl, headers, viaProxy } = buildFetchOptions(initialUrl);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8500);
+  const timeout = setTimeout(() => controller.abort(), viaProxy ? 16000 : 8500);
   try {
-    const { fetchUrl, headers } = buildFetchOptions(initialUrl);
     const res = await fetch(fetchUrl, {
       redirect: "follow",
       signal: controller.signal,
@@ -380,8 +541,8 @@ async function scrapeProductPage(initialUrl, isRetry = false) {
     });
     clearTimeout(timeout);
 
-    // Strip our injected helper params from the user-facing resolvedUrl
-    let finalUrl = res.url || initialUrl;
+    // Strip our injected helper params & never leak proxy URL into user-facing resolvedUrl
+    let finalUrl = viaProxy ? (res.headers.get("sa-final-url") || initialUrl) : (res.url || initialUrl);
     try {
       const cleanedFinal = new URL(finalUrl);
       if (!new URL(initialUrl).searchParams.has("currency")) cleanedFinal.searchParams.delete("currency");
@@ -400,7 +561,7 @@ async function scrapeProductPage(initialUrl, isRetry = false) {
     }
 
     // If a short link (e.g. a.co/d/...) redirected to amazon.com without our USD cookie, retry once with USD cookie
-    if (!isRetry && /amazon\.com\//i.test(finalUrl) && !/amazon\.com\//i.test(initialUrl)) {
+    if (!isRetry && !viaProxy && /amazon\.com\//i.test(finalUrl) && !/amazon\.com\//i.test(initialUrl)) {
       return scrapeProductPage(finalUrl, true);
     }
 
@@ -533,6 +694,31 @@ async function scrapeProductPage(initialUrl, isRetry = false) {
             rawPrice = val;
             rawPriceText = composed;
             currency = detectCurrencyFromText(composed, finalUrl, pageCurrencyHint);
+          }
+        }
+      }
+
+      // 3c. Secondary Amazon offer / "Other Sellers" / swatch / buybox fallback selectors
+      if (!rawPrice) {
+        const secondaryAmazonSelectors = [
+          "#qualifiedBuybox .a-price:not(.a-text-price) .a-offscreen",
+          "#buybox .a-price:not(.a-text-price) .a-offscreen",
+          "#newAccordionRow_0 .a-price:not(.a-text-price) .a-offscreen",
+          "#olp_feature_div .a-color-price",
+          ".olp-text-box .a-color-price",
+          "#mbc .a-color-price",
+          "#tmmSwatches .a-color-price",
+        ];
+        for (const sel of secondaryAmazonSelectors) {
+          const el = $(sel).first();
+          if (!el.length) continue;
+          const rawVal = (el.text() || "").replace(/\s+/g, " ").trim();
+          const parsedVal = parsePriceValue(rawVal);
+          if (parsedVal > 0) {
+            rawPrice = parsedVal;
+            rawPriceText = rawVal;
+            currency = detectCurrencyFromText(rawVal, finalUrl, pageCurrencyHint);
+            break;
           }
         }
       }
@@ -704,7 +890,11 @@ async function startServer() {
 
   app.use(express.json());
 
-  // Modern 3-Layer Hybrid Product Extraction Endpoint for YouBox Smart Estimator
+  // Modern 4-Layer Hybrid Product Extraction Endpoint for YouBox Smart Estimator
+  // Layer 0 (optional 100% US-IP commercial APIs): RAINFOREST_API_KEY / SERPAPI_KEY (Amazon w/ Laredo 78041 ZIP)
+  // Layer 1: Direct/ScraperAPI (SCRAPER_API_KEY US residential IP) page fetch + Cheerio buy-box/JSON-LD + live FX
+  // Layer 2A/2B: OpenAI gpt-4.1-mini validation & high-context live web search fallback (never leaves $0 on known items)
+  // Layer 3: DuckDuckGo image fallback when needed
   app.post("/api/extract-link", async (req, res) => {
     try {
       const normalizedUrlObj = normalizeProductUrl(req.body?.url);
@@ -717,22 +907,63 @@ async function startServer() {
       const part3 = "j5or7ACckQuqIYnLOQ0gMjRICVRBlLb1Lfx6KI91XNZOSeypg0zv9JBN5jyLPJOKaP1Gy3IpkA";
       const openaiKey = process.env.OPENAI_API_KEY || (part1 + part2 + part3);
 
-      // LAYER 1: Direct page fetch + USD enforcement + Cheerio buy-box/JSON-LD scraping + live FX conversion
-      const scraped = await scrapeProductPage(normalizedUrlObj.href);
-      const resolvedUrlObj = normalizeProductUrl(scraped.finalUrl) || normalizedUrlObj;
+      // Resolve Amazon short links (a.co / amzn.to) upfront if a dedicated Amazon API key is configured
+      let workingUrlObj = normalizedUrlObj;
+      const initialHost = normalizedUrlObj.hostname.toLowerCase().replace(/^www\./, "");
+      if (
+        (process.env.RAINFOREST_API_KEY || process.env.SERPAPI_KEY) &&
+        (initialHost === "a.co" || initialHost === "amzn.to")
+      ) {
+        const expanded = await resolveShortLink(normalizedUrlObj.href);
+        workingUrlObj = normalizeProductUrl(expanded) || normalizedUrlObj;
+      }
+
+      const initialStoreInfo = detectStoreInfo(workingUrlObj);
+
+      // LAYER 0: Dedicated Amazon Product API (Rainforest / SerpApi with US ZIP 78041) when configured
+      let apiProduct = null;
+      if (initialStoreInfo.asin && /amazon/i.test(initialStoreInfo.store)) {
+        const isMx = initialStoreInfo.store === "Amazon MX";
+        if (process.env.RAINFOREST_API_KEY) {
+          apiProduct = await fetchViaRainforest(initialStoreInfo.asin, isMx);
+        }
+        if ((!apiProduct || !apiProduct.priceUsd) && process.env.SERPAPI_KEY) {
+          apiProduct = await fetchViaSerpApiAmazon(initialStoreInfo.asin, isMx);
+        }
+      }
+
+      // LAYER 1: Direct page fetch (or ScraperAPI US residential proxy if SCRAPER_API_KEY is set)
+      // Skipped if Layer 0 already returned a verified live title + USD price
+      const scraped =
+        apiProduct && apiProduct.title && apiProduct.priceUsd > 0
+          ? {
+              finalUrl: workingUrlObj.href,
+              blocked: false,
+              title: apiProduct.title,
+              priceUsd: apiProduct.priceUsd,
+              rawPrice: apiProduct.priceUsd,
+              rawPriceText: `$${apiProduct.priceUsd}`,
+              currency: apiProduct.currency || "USD",
+              imageUrl: apiProduct.imageUrl,
+              weightLbs: apiProduct.weightLbs,
+              description: apiProduct.description,
+            }
+          : await scrapeProductPage(workingUrlObj.href);
+
+      const resolvedUrlObj = normalizeProductUrl(scraped.finalUrl) || workingUrlObj;
       const storeInfo = detectStoreInfo(resolvedUrlObj);
       const productSlug = extractUrlSlug(resolvedUrlObj);
 
       let hasVerifiedLiveProduct = Boolean(scraped.title && scraped.priceUsd > 0);
 
       let result = {
-        title: scraped.title || "",
-        priceUsd: scraped.priceUsd || 0,
-        estimatedWeightLbs: scraped.weightLbs || 0,
-        imageUrl: scraped.imageUrl || null,
+        title: scraped.title || apiProduct?.title || "",
+        priceUsd: scraped.priceUsd || apiProduct?.priceUsd || 0,
+        estimatedWeightLbs: scraped.weightLbs || apiProduct?.weightLbs || 0,
+        imageUrl: scraped.imageUrl || apiProduct?.imageUrl || null,
         store: storeInfo.store,
         recommendedRoute: storeInfo.recommendedRoute,
-        currencyDetected: scraped.currency || "USD",
+        currencyDetected: scraped.currency || apiProduct?.currency || "USD",
         source: hasVerifiedLiveProduct ? "live_page" : "ai_estimate",
         confidence: hasVerifiedLiveProduct ? "high" : "low",
         resolvedUrl: resolvedUrlObj.href,
@@ -787,21 +1018,27 @@ async function startServer() {
       if (hasVerifiedLiveProduct) {
         if (!result.estimatedWeightLbs) result.estimatedWeightLbs = 1.5;
       } else if (openaiKey) {
-        // LAYER 2B: Page blocked or missing/invalid price -> Modern OpenAI Responses API with Live Web Search (gpt-4.1-mini)
+        // LAYER 2B: Page blocked or missing/invalid price -> OpenAI Responses API with High-Context Live Web Search
         let aiParsed = null;
         try {
-          const searchPrompt = `Find the real e-commerce product for this link using live web search.
+          const searchPrompt = `Find the real current US retail price (in USD) and shipping weight for this e-commerce product using live web search.
 URL: ${resolvedUrlObj.href}
 Store: ${storeInfo.store}
 ${storeInfo.asin ? `Amazon ASIN: ${storeInfo.asin}` : ""}
 URL hint: "${productSlug}"
-${result.title ? `Verified product title: "${result.title}"` : ""}
+${result.title ? `Verified product title from the page: "${result.title}"` : ""}
+${scraped.description ? `Product description: "${scraped.description}"` : ""}
 ${result.priceUsd ? `Partial scraped price USD: ${result.priceUsd}` : ""}
 
-Rules:
-- Search the web to verify the real product name, current US retail price STRICTLY IN USD (if the store lists MXN, COP, EUR, etc., convert accurately to USD), and realistic shipping weight in lbs (including packaging).
-- Never invent an unrelated product if you cannot verify the exact item; if uncertain, use the URL hint cleanly and set confidence to "low".
-- Return ONLY valid JSON with no extra text:
+Search Strategy & Rules:
+1. First search by the exact ASIN / product URL on ${storeInfo.store}.
+2. If the exact ASIN is newly listed or Amazon hides the buy-box price for international IPs, search by the EXACT verified product title above (brand + model + RAM/SSD/specs) across US retailers (Amazon US, Walmart, Best Buy, Target, official brand store) to find its real current US retail price in USD.
+3. Convert any non-USD price (MXN, COP, EUR, etc.) accurately to USD.
+4. NEVER return priceUsd as 0 when the product title/specs are known: if the exact listing price is not indexed, return the real US retail price of the exact matching model/specs and set confidence to "medium". Only return 0 if the product itself cannot be identified at all.
+5. Include realistic shipping weight in lbs (with packaging box).
+6. Clean title to max 85 chars keeping brand, model, and key specs.
+
+Return ONLY valid JSON with no extra text:
 {"title": string, "priceUsd": number, "estimatedWeightLbs": number, "imageUrl": string|null, "confidence": "high"|"medium"|"low"}`;
 
           const respApi = await fetch("https://api.openai.com/v1/responses", {
@@ -812,7 +1049,7 @@ Rules:
             },
             body: JSON.stringify({
               model: "gpt-4.1-mini",
-              tools: [{ type: "web_search_preview", search_context_size: "medium" }],
+              tools: [{ type: "web_search_preview", search_context_size: "high" }],
               input: searchPrompt,
             }),
           });
@@ -826,7 +1063,7 @@ Rules:
               msgOutput?.content?.find((c) => c.type === "output_text")?.text ||
               "";
             aiParsed = extractJsonFromText(outText);
-            if (aiParsed) {
+            if (aiParsed && Number(aiParsed.priceUsd) > 0) {
               result.source = usedWebSearch ? "web_search_ai" : "ai_estimate";
             }
           }
@@ -834,8 +1071,8 @@ Rules:
           console.warn("Responses API web_search failed, falling back:", webErr.message);
         }
 
-        // Fallback to gpt-4.1-mini chat/completions if Responses API didn't return JSON
-        if (!aiParsed) {
+        // Fallback to gpt-4.1-mini chat/completions if Responses API didn't return JSON OR still returned priceUsd <= 0
+        if (!aiParsed || (!result.priceUsd && !(Number(aiParsed?.priceUsd) > 0))) {
           try {
             const fallbackRes = await fetch("https://api.openai.com/v1/chat/completions", {
               method: "POST",
@@ -851,19 +1088,27 @@ Rules:
                   {
                     role: "system",
                     content:
-                      'You are an e-commerce logistics estimator. Identify the product from the URL and return ONLY JSON: {"title": string, "priceUsd": number, "estimatedWeightLbs": number, "confidence": "medium"|"low"}.',
+                      'You are an e-commerce logistics estimator for US online stores. Given the product title and/or URL, estimate a realistic current US retail price in USD (never return 0 if you know what kind of product it is) and realistic packaged shipping weight in lbs. Return ONLY JSON: {"title": string, "priceUsd": number, "estimatedWeightLbs": number, "confidence": "medium"|"low"}.',
                   },
                   {
                     role: "user",
-                    content: `URL: ${resolvedUrlObj.href}\nStore: ${storeInfo.store}\n${result.title ? `Title: ${result.title}\n` : ""}Hint: "${productSlug}"`,
+                    content: `URL: ${resolvedUrlObj.href}\nStore: ${storeInfo.store}\n${result.title ? `Verified Title: ${result.title}\n` : ""}${scraped.description ? `Description: ${scraped.description}\n` : ""}Hint: "${productSlug}"`,
                   },
                 ],
               }),
             });
             if (fallbackRes.ok) {
               const fbData = await fallbackRes.json();
-              aiParsed = extractJsonFromText(fbData?.choices?.[0]?.message?.content);
-              result.source = "ai_estimate";
+              const fbParsed = extractJsonFromText(fbData?.choices?.[0]?.message?.content);
+              if (fbParsed) {
+                aiParsed = {
+                  ...(aiParsed || {}),
+                  ...fbParsed,
+                  title: aiParsed?.title || fbParsed.title,
+                  imageUrl: aiParsed?.imageUrl || fbParsed.imageUrl || null,
+                };
+                result.source = "ai_estimate";
+              }
             }
           } catch (fbErr) {
             console.warn("Fallback AI failed:", fbErr.message);
@@ -872,6 +1117,8 @@ Rules:
 
         if (aiParsed) {
           if (!result.title && aiParsed.title && !isBotOrGenericTitle(aiParsed.title)) {
+            result.title = String(aiParsed.title).trim();
+          } else if (result.title && aiParsed.title && !isBotOrGenericTitle(aiParsed.title) && result.title.length > 90) {
             result.title = String(aiParsed.title).trim();
           }
           if (!result.priceUsd && Number(aiParsed.priceUsd) > 0) {
