@@ -21,6 +21,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { SignaturePad } from './SignaturePad';
 import { format } from 'date-fns';
+import { PREALERT_CLAUSES as CLAUSES } from '../constants/termsAndConditions';
 
 interface PreAlertModalProps {
     isOpen: boolean;
@@ -44,44 +45,6 @@ const createEmptyItem = (defaultBodegaId = ''): PreAlertDraftItem => ({
     file: null,
     conSeguro: false,
 });
-
-const CLAUSES = [
-    {
-        num: '1',
-        title: 'DATOS DE LA PREALERTA',
-        text: 'Declaro que la información proporcionada para identificar el paquete es correcta, completa y corresponde a la mercancía enviada. Autorizo a YOUBOXGT a registrar estos datos para gestionar el servicio.'
-    },
-    {
-        num: '2',
-        title: 'COBERTURA SELECCIONADA',
-        text: 'La cobertura total es opcional y tiene un costo del 5% del valor declarado. Si no la contrato, cualquier compensación por pérdida, cuando corresponda, tendrá un máximo de USD 50, siempre que el paquete haya sido prealertado y de acuerdo con los términos vigentes del servicio.'
-    },
-    {
-        num: '3',
-        title: 'RESPONSABILIDAD EN ENVÍOS SIN COBERTURA TOTAL',
-        text: 'Reconozco que el transporte y los trámites aduaneros pueden estar sujetos a pérdida, retención, decomiso o incidentes. Al elegir una modalidad sin cobertura total, acepto los límites de responsabilidad establecidos.'
-    },
-    {
-        num: '4',
-        title: 'TRÁNSITO POR ADUANAS Y REVISIONES',
-        text: 'El cliente reconoce que, durante su traslado, el paquete puede pasar por una o varias aduanas, puestos fronterizos o centros de inspección en el país de origen, tránsito o destino. Las autoridades podrán abrir, revisar, retener, reclasificar o solicitar documentación adicional. YOUBOXGT no controla estos procedimientos ni sus tiempos y no responderá por atrasos, inspecciones, retenciones o decomisos.\n\nLa retención o el decomiso no se considerará pérdida y no estará cubierto por el seguro.'
-    },
-    {
-        num: '5',
-        title: 'CONDICIÓN FÍSICA DE LA MERCANCÍA',
-        text: 'YOUBOXGT no será responsable por defectos de fábrica, golpes, roturas, rayones, derrames, faltantes del proveedor, embalaje inadecuado ni daños derivados de revisiones o manipulaciones aduaneras.'
-    },
-    {
-        num: '6',
-        title: 'MERCANCÍA NO ADMITIDA',
-        text: 'Declaro conocer que no se aceptan armas, municiones, explosivos, sustancias ilícitas, productos inflamables, corrosivos o químicos peligrosos, cigarrillos, vapeadores, bebidas alcohólicas, medicamentos controlados, dinero en efectivo, animales, perecederos que requieran refrigeración ni artículos prohibidos por la ley.\n\nRESPONSABILIDAD POR ARTÍCULOS PROHIBIDOS O RESTRINGIDOS:\nSi el paquete contiene mercancía prohibida o restringida y, por esta causa, es retenido, decomisado, confiscado, destruido o devuelto por la aduana o cualquier autoridad competente, YOUBOXGT no asumirá responsabilidad por el paquete, el valor de la mercancía ni los gastos ocasionados. No procederá ningún reembolso o compensación.\n\nEl cliente asume las consecuencias derivadas del envío de mercancía prohibida o restringida.'
-    },
-    {
-        num: '7',
-        title: 'CONFIRMACIÓN DEL CLIENTE',
-        text: 'Con mi firma confirmo que leí, comprendí y acepto estas condiciones, y que la información consignada es verdadera.\n\nACEPTO LAS CONDICIONES OPERATIVAS Y DE COBERTURA DE YOUBOXGT.'
-    }
-];
 
 async function generateConstanciaPDF(
     user: any,

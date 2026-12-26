@@ -48,6 +48,7 @@ const ClientPreAlerts = lazy(() => import('./pages/ClientPreAlerts').then(m => (
 const UserDashboard = lazy(() => import('./pages/UserDashboard').then(m => ({ default: m.UserDashboard })));
 const IphoneSales = lazy(() => import('./pages/IphoneSales').then(m => ({ default: m.IphoneSales })));
 const LandingHome = lazy(() => import('./pages/LandingHome').then(m => ({ default: m.LandingHome })));
+const TermsAndConditions = lazy(() => import('./pages/TermsAndConditions').then(m => ({ default: m.TermsAndConditions })));
 
 // Loading Component for Suspense
 const PageLoader = () => (
@@ -140,6 +141,7 @@ function AppRoutes() {
           <Route path="/register" element={user ? <Navigate to="/" replace /> : <Register />} />
           <Route path="/tracking" element={<PublicTracking />} />
           <Route path="/cotizador" element={<PublicEstimator />} />
+          <Route path="/terminos" element={<TermsAndConditions />} />
 
           {/* Root & Protected routes */}
           <Route path="/" element={<RootShell />}>

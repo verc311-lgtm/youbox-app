@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
-import { Boxes, Eye, EyeOff, UserPlus, AlertCircle, CheckCircle, Copy, MessageCircle, Mail, MapPin, ChevronRight, ExternalLink } from 'lucide-react';
+import { Boxes, Eye, EyeOff, UserPlus, AlertCircle, CheckCircle, Copy, MessageCircle, Mail, MapPin, ChevronRight, FileText, X } from 'lucide-react';
 import { useAuth, getAddressText } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { SYSTEM_TERMS_SECTIONS } from '../constants/termsAndConditions';
 
 type Step = 'form' | 'success';
 
@@ -49,6 +51,7 @@ export function Register() {
         departamento: '', municipio: '', direccion_linea1: '', direccion_linea2: '', referencia: ''
     });
     const [aceptoTyC, setAceptoTyC] = useState(false);
+    const [showTermsModal, setShowTermsModal] = useState(false);
     const [municipios, setMunicipios] = useState<string[]>([]);
 
     const [sucursales, setSucursales] = useState<{ id: string, nombre: string, prefijo_casillero: string }[]>([]);
@@ -493,16 +496,18 @@ export function Register() {
                                 </div>
                                 <label htmlFor="tyc" className="text-sm text-slate-300 cursor-pointer leading-relaxed">
                                     He leído y acepto los{' '}
-                                    <a
-                                        href="https://youboxgt.online/services-2/tyc/"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-amber-400 hover:text-amber-300 font-semibold inline-flex items-center gap-1 transition-colors"
-                                        onClick={(e) => e.stopPropagation()}
+                                    <button
+                                        type="button"
+                                        className="text-amber-400 hover:text-amber-300 font-semibold inline-flex items-center gap-1 underline underline-offset-2 transition-colors cursor-pointer"
+                                        onClick={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setShowTermsModal(true);
+                                        }}
                                     >
                                         Términos y Condiciones de YOUBOX GT
-                                        <ExternalLink className="h-3 w-3" />
-                                    </a>
+                                        <FileText className="h-3.5 w-3.5" />
+                                    </button>
                                     {' '}incluyendo la política de uso del casillero, tarifas y responsabilidades de envío. <span className="text-red-400 font-bold">*</span>
                                 </label>
                             </div>
@@ -535,6 +540,76 @@ export function Register() {
                     </div>
                 </div>
             </div>
+
+            {showTermsModal && typeof document !== 'undefined' && createPortal(
+                <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm">
+                    <div className="bg-white text-slate-800 w-full max-w-2xl rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-2rem)] border border-slate-200">
+                        <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
+                            <div>
+                                <h3 className="text-base sm:text-lg font-extrabold text-blue-700 flex items-center gap-2">
+                                    <FileText className="w-5 h-5 text-blue-600" />
+                                    Términos y Condiciones — YOUBOX GT
+                                </h3>
+                                <p className="text-[11px] text-slate-500 font-semibold">
+                                    CONDICIONES OPERATIVAS • TARIFAS • COBERTURA Y ADUANAS
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowTermsModal(false)}
+                                className="h-8 w-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-100 transition-colors cursor-pointer"
+                                aria-label="Cerrar"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        <div className="p-4 sm:p-6 overflow-y-auto space-y-3.5 text-xs text-slate-700 leading-relaxed">
+                            {SYSTEM_TERMS_SECTIONS.map((clause) => (
+                                <div key={clause.num} className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-1.5">
+                                    <h4 className="font-extrabold text-slate-900 text-xs">
+                                        {clause.num}. {clause.title}
+                                    </h4>
+                                    <p className="text-[11px] sm:text-xs text-slate-600 whitespace-pre-line leading-relaxed">
+                                        {clause.text}
+                                    </p>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row items-center justify-between gap-2.5 shrink-0">
+                            <Link
+                                to="/terminos"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline"
+                            >
+                                Abrir página completa de Términos
+                            </Link>
+                            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowTermsModal(false)}
+                                    className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                >
+                                    Cerrar
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setAceptoTyC(true);
+                                        setShowTermsModal(false);
+                                    }}
+                                    className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                                >
+                                    Acepto los Términos y Condiciones
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
         </div>
     );
 }
