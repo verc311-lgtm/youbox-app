@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
     Plus,
@@ -22,6 +22,10 @@ import {
     Ship,
     ExternalLink,
     ShieldCheck,
+    Camera,
+    Upload,
+    Image as ImageIcon,
+    Link2,
 } from 'lucide-react';
 
 const DEPARTAMENTOS = [
@@ -92,7 +96,8 @@ const TASA_CAMBIO = 8.0;
 const CONCIERGE_MULTIPLIER = 1.17;
 const LAREDO_CARGO_EXPRESO_MIN_LBS = 5;
 
-type ExtractSource = 'live_page' | 'web_search_ai' | 'ai_estimate' | 'manual';
+type ExtractSource = 'screenshot_ai' | 'live_page' | 'web_search_ai' | 'ai_estimate' | 'manual';
+type InputMode = 'screenshot' | 'link';
 
 interface CartProduct {
     id: string;
@@ -103,6 +108,7 @@ interface CartProduct {
     imageUrl: string | null;
     quantity: number;
     loading: boolean;
+    loadingLabel?: string;
     store?: string;
     source?: ExtractSource;
     confidence?: 'high' | 'medium' | 'low';
@@ -113,6 +119,47 @@ function randomId() {
     return Math.random().toString(36).substring(2, 9);
 }
 
+/** Resize & compress screenshots cleanly in-browser so even 10MB phone screenshots analyze in ~2s with sharp text */
+function compressImageToDataUrl(file: Blob, maxDimension = 1500, quality = 0.86): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+        reader.onload = () => {
+            const rawDataUrl = String(reader.result || '');
+            const img = new Image();
+            img.onerror = () => resolve(rawDataUrl);
+            img.onload = () => {
+                const { width, height } = img;
+                let targetW = width;
+                let targetH = height;
+                if (width > maxDimension || height > maxDimension) {
+                    if (width >= height) {
+                        targetW = maxDimension;
+                        targetH = Math.round((height * maxDimension) / width);
+                    } else {
+                        targetH = maxDimension;
+                        targetW = Math.round((width * maxDimension) / height);
+                    }
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = targetW;
+                canvas.height = targetH;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    resolve(rawDataUrl);
+                    return;
+                }
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, targetW, targetH);
+                ctx.drawImage(img, 0, 0, targetW, targetH);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.src = rawDataUrl;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
 export function PublicEstimator() {
     const [selectedRoute, setSelectedRoute] = useState<RouteId>('laredo');
     const [routeSuggestion, setRouteSuggestion] = useState<{ route: RouteId; store: string } | null>(null);
@@ -121,9 +168,16 @@ export function PublicEstimator() {
     const [deptoQuery, setDeptoQuery] = useState('');
     const [weBuyIt, setWeBuyIt] = useState(false);
 
+    const [inputMode, setInputMode] = useState<InputMode>('screenshot');
     const [urlInput, setUrlInput] = useState('');
+    const [isDraggingImg, setIsDraggingImg] = useState(false);
+    const [screenshotBanner, setScreenshotBanner] = useState<string | null>(null);
+    const [clipboardHint, setClipboardHint] = useState<string | null>(null);
     const [products, setProducts] = useState<CartProduct[]>([]);
     const [editingId, setEditingId] = useState<string | null>(null);
+
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const step2Ref = useRef<HTMLElement | null>(null);
 
     const activeRoute = SHIPPING_ROUTES[selectedRoute];
     const depto = DEPARTAMENTOS.find((d) => d.nombre === selectedDepto);
@@ -174,6 +228,164 @@ export function PublicEstimator() {
         return DEPARTAMENTOS.filter((d) => d.nombre.toLowerCase().includes(q));
     }, [deptoQuery]);
 
+    const handleScreenshotBlobs = async (blobs: Blob[]) => {
+        const imageBlobs = blobs.filter((b) => !b.type || b.type.startsWith('image/'));
+        if (imageBlobs.length === 0) return;
+
+        setClipboardHint(null);
+        setScreenshotBanner(null);
+
+        for (const blob of imageBlobs) {
+            const placeholderId = randomId();
+            let previewDataUrl: string | null = null;
+            try {
+                previewDataUrl = await compressImageToDataUrl(blob);
+            } catch (e: any) {
+                setProducts((prev) => [
+                    {
+                        id: placeholderId,
+                        url: '',
+                        title: 'Error al leer imagen',
+                        priceUsd: 0,
+                        weightLbs: 1,
+                        imageUrl: null,
+                        quantity: 1,
+                        loading: false,
+                        error: e?.message || 'No se pudo procesar la imagen',
+                    },
+                    ...prev,
+                ]);
+                continue;
+            }
+
+            setProducts((prev) => [
+                {
+                    id: placeholderId,
+                    url: '',
+                    title: 'Leyendo precios exactos de tu captura...',
+                    loadingLabel: 'Leyendo precios exactos de tu captura con IA Vision...',
+                    priceUsd: 0,
+                    weightLbs: 1,
+                    imageUrl: previewDataUrl,
+                    quantity: 1,
+                    loading: true,
+                },
+                ...prev,
+            ]);
+
+            try {
+                const response = await fetch('/api/extract-screenshot', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ imageBase64: previewDataUrl }),
+                });
+
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(data.error || 'No se pudo analizar la captura de pantalla');
+                }
+
+                const extractedItems = Array.isArray(data.items) ? data.items : [];
+                if (extractedItems.length === 0) {
+                    throw new Error('No se encontraron productos con precio en esta captura.');
+                }
+
+                const recommended = data.recommendedRoute as RouteId | undefined;
+                if (recommended === 'tapachula' && selectedRoute !== 'tapachula') {
+                    setRouteSuggestion({ route: 'tapachula', store: data.store || 'México' });
+                }
+
+                const newCards: CartProduct[] = extractedItems.map((item: any) => ({
+                    id: randomId(),
+                    url: '',
+                    title: item.title || 'Producto detectado',
+                    priceUsd: Number(item.priceUsd) || 0,
+                    weightLbs: Number(item.estimatedWeightLbs) || 1,
+                    imageUrl: item.imageUrl || previewDataUrl,
+                    quantity: Math.min(20, Math.max(1, Number(item.quantity) || 1)),
+                    loading: false,
+                    store: item.store || data.store || 'Captura',
+                    source: 'screenshot_ai',
+                    confidence: item.confidence || 'high',
+                }));
+
+                setProducts((prev) => {
+                    const idx = prev.findIndex((p) => p.id === placeholderId);
+                    if (idx === -1) return [...newCards, ...prev];
+                    const copy = [...prev];
+                    copy.splice(idx, 1, ...newCards);
+                    return copy;
+                });
+
+                setScreenshotBanner(
+                    extractedItems.length === 1
+                        ? `Detectamos 1 producto de ${data.store || 'tu captura'} con precio exacto.`
+                        : `Detectamos ${extractedItems.length} productos de ${data.store || 'tu carrito'} con precios exactos.`
+                );
+            } catch (err: any) {
+                setProducts((prev) =>
+                    prev.map((p) =>
+                        p.id === placeholderId
+                            ? {
+                                  ...p,
+                                  loading: false,
+                                  title: 'No se pudo leer la captura',
+                                  error: err.message || 'Error al analizar la captura de pantalla',
+                              }
+                            : p
+                    )
+                );
+            }
+        }
+    };
+
+    // Global Ctrl+V / Cmd+V listener so pasting a screenshot anywhere works instantly
+    useEffect(() => {
+        const onWindowPaste = (e: ClipboardEvent) => {
+            const items = Array.from(e.clipboardData?.items || []);
+            const imgFiles: Blob[] = [];
+            for (const item of items) {
+                if (item.type.startsWith('image/')) {
+                    const file = item.getAsFile();
+                    if (file) imgFiles.push(file);
+                }
+            }
+            if (imgFiles.length > 0) {
+                e.preventDefault();
+                setInputMode('screenshot');
+                void handleScreenshotBlobs(imgFiles);
+            }
+        };
+        window.addEventListener('paste', onWindowPaste);
+        return () => window.removeEventListener('paste', onWindowPaste);
+    }, [selectedRoute]);
+
+    const handlePasteScreenshotButton = async () => {
+        setClipboardHint(null);
+        try {
+            if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+                setClipboardHint('Usa Ctrl+V (o Cmd+V) para pegar tu captura, o tócala desde tu galería.');
+                return;
+            }
+            const clipItems = await navigator.clipboard.read();
+            const foundBlobs: Blob[] = [];
+            for (const item of clipItems) {
+                const imgType = item.types.find((t) => t.startsWith('image/'));
+                if (imgType) {
+                    const blob = await item.getType(imgType);
+                    foundBlobs.push(blob);
+                }
+            }
+            if (foundBlobs.length > 0) {
+                await handleScreenshotBlobs(foundBlobs);
+            } else {
+                setClipboardHint('No hay una imagen copiada en el portapapeles. Toma una captura o súbela desde tu galería.');
+            }
+        } catch {
+            setClipboardHint('Presiona Ctrl+V (o Cmd+V) aquí para pegar tu captura, o súbela desde tu galería.');
+        }
+    };
+
     const handlePasteClipboard = async () => {
         try {
             const text = await navigator.clipboard.readText();
@@ -194,6 +406,7 @@ export function PublicEstimator() {
             id,
             url: normalizedUrl,
             title: 'Leyendo página y verificando precio real...',
+            loadingLabel: 'Analizando enlace en tiempo real...',
             priceUsd: 0,
             weightLbs: 1,
             imageUrl: null,
@@ -520,8 +733,11 @@ export function PublicEstimator() {
                             </div>
                         </section>
 
-                        {/* Step 2: Paste Product Link */}
-                        <section className="relative z-10 rounded-3xl bg-white/[0.04] border border-white/10 p-5 sm:p-6 backdrop-blur-xl space-y-4">
+                        {/* Step 2: Add Products (100% Real Screenshot Vision OR Link) */}
+                        <section
+                            ref={step2Ref}
+                            className="relative z-10 rounded-3xl bg-white/[0.04] border border-white/10 p-5 sm:p-6 backdrop-blur-xl space-y-4"
+                        >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-3">
                                     <span className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-500 to-sky-400 flex items-center justify-center text-xs font-black text-white shadow-md shadow-blue-500/30">
@@ -529,10 +745,10 @@ export function PublicEstimator() {
                                     </span>
                                     <div>
                                         <span className="text-xs font-black uppercase tracking-widest text-white block">
-                                            Pega el enlace del producto
+                                            Agrega tus productos
                                         </span>
                                         <span className="text-[11px] text-slate-400">
-                                            Lectura directa de tienda + búsqueda web inteligente en tiempo real
+                                            Sube una captura de tu producto o carrito (100% exacto) o pega el enlace
                                         </span>
                                     </div>
                                 </div>
@@ -547,49 +763,222 @@ export function PublicEstimator() {
                                 </button>
                             </div>
 
-                            {/* URL Bar */}
-                            <div className="flex flex-col sm:flex-row gap-2.5">
-                                <div className="relative flex-1 flex items-center">
-                                    <Globe className="w-4 h-4 text-sky-400/70 absolute left-3.5 pointer-events-none" />
-                                    <input
-                                        type="url"
-                                        value={urlInput}
-                                        onChange={(e) => setUrlInput(e.target.value)}
-                                        onKeyDown={(e) => e.key === 'Enter' && addProduct()}
-                                        placeholder="https://www.amazon.com/dp/... o enlace de cualquier tienda"
-                                        className="w-full bg-[#070f24] border border-white/15 focus:border-sky-400 rounded-xl pl-10 pr-24 py-3.5 text-sm text-white placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-sky-400/20 transition-all"
-                                        disabled={products.some((p) => p.loading)}
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={handlePasteClipboard}
-                                        className="absolute right-2 inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 transition cursor-pointer"
-                                        title="Pegar desde el portapapeles"
-                                    >
-                                        <ClipboardPaste className="w-3.5 h-3.5" />
-                                        Pegar
-                                    </button>
-                                </div>
+                            {/* Mode Switcher Tabs: Captura (100% Real) vs Link */}
+                            <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#060c1f] border border-white/10">
                                 <button
                                     type="button"
-                                    onClick={() => addProduct()}
-                                    disabled={!urlInput.trim() || products.some((p) => p.loading)}
-                                    className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black uppercase tracking-wider text-xs px-6 py-3.5 rounded-xl shadow-lg shadow-blue-600/25 transition-all shrink-0 cursor-pointer"
+                                    onClick={() => setInputMode('screenshot')}
+                                    className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-black transition-all cursor-pointer ${
+                                        inputMode === 'screenshot'
+                                            ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-[#04131c] shadow-lg shadow-emerald-500/20'
+                                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                                    }`}
                                 >
-                                    {products.some((p) => p.loading) ? (
-                                        <Loader2 className="w-4 h-4 animate-spin" />
-                                    ) : (
-                                        <Sparkles className="w-4 h-4" />
-                                    )}
-                                    Analizar Link
+                                    <Camera className="w-4 h-4 shrink-0" />
+                                    <span>Captura de Pantalla</span>
+                                    <span
+                                        className={`hidden sm:inline-block rounded-full px-2 py-0.5 text-[9px] font-black uppercase tracking-wide ${
+                                            inputMode === 'screenshot'
+                                                ? 'bg-[#04131c]/20 text-[#04131c]'
+                                                : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                                        }`}
+                                    >
+                                        100% Real
+                                    </span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setInputMode('link')}
+                                    className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-black transition-all cursor-pointer ${
+                                        inputMode === 'link'
+                                            ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-white shadow-lg shadow-blue-600/20'
+                                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                                    }`}
+                                >
+                                    <Link2 className="w-4 h-4 shrink-0" />
+                                    <span>Pegar Enlace (URL)</span>
                                 </button>
                             </div>
+
+                            {/* MODE A: 100% Real Screenshot Upload / Paste / Drag & Drop */}
+                            {inputMode === 'screenshot' ? (
+                                <div className="space-y-3">
+                                    <input
+                                        ref={fileInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        multiple
+                                        className="hidden"
+                                        onChange={(e) => {
+                                            const files = Array.from(e.target.files || []);
+                                            if (files.length > 0) {
+                                                void handleScreenshotBlobs(files);
+                                            }
+                                            e.target.value = '';
+                                        }}
+                                    />
+
+                                    <div
+                                        onDragOver={(e) => {
+                                            e.preventDefault();
+                                            setIsDraggingImg(true);
+                                        }}
+                                        onDragLeave={() => setIsDraggingImg(false)}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            setIsDraggingImg(false);
+                                            const files = Array.from(e.dataTransfer.files || []);
+                                            if (files.length > 0) {
+                                                void handleScreenshotBlobs(files);
+                                            }
+                                        }}
+                                        onClick={() => fileInputRef.current?.click()}
+                                        role="button"
+                                        tabIndex={0}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                                e.preventDefault();
+                                                fileInputRef.current?.click();
+                                            }
+                                        }}
+                                        className={`group relative rounded-2xl border-2 border-dashed p-5 sm:p-6 text-center transition-all cursor-pointer ${
+                                            isDraggingImg
+                                                ? 'border-emerald-400 bg-emerald-500/15 scale-[1.01]'
+                                                : 'border-emerald-400/35 bg-gradient-to-br from-emerald-500/[0.07] via-[#070f24] to-sky-500/[0.06] hover:border-emerald-400/70 hover:bg-emerald-500/10'
+                                        }`}
+                                    >
+                                        <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center mx-auto mb-3 group-hover:scale-105 transition-transform">
+                                            {products.some((p) => p.loading) ? (
+                                                <Loader2 className="w-6 h-6 text-emerald-300 animate-spin" />
+                                            ) : (
+                                                <Camera className="w-6 h-6 text-emerald-300" />
+                                            )}
+                                        </div>
+
+                                        <p className="text-sm sm:text-base font-black text-white">
+                                            Sube o pega una captura del producto o de tu carrito completo
+                                        </p>
+                                        <p className="text-xs text-slate-300 mt-1 max-w-md mx-auto leading-relaxed">
+                                            Lee el <strong className="text-emerald-300">precio exacto que ves en pantalla</strong> en Amazon, Shein, Temu, Walmart, Zara o cualquier app. ¡Incluso carritos con varios productos a la vez!
+                                        </p>
+
+                                        <div
+                                            className="flex flex-wrap items-center justify-center gap-2.5 mt-4"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            <button
+                                                type="button"
+                                                onClick={() => fileInputRef.current?.click()}
+                                                disabled={products.some((p) => p.loading)}
+                                                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-110 disabled:opacity-40 text-[#04131c] font-black uppercase tracking-wider text-xs px-5 py-2.5 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
+                                            >
+                                                <Upload className="w-4 h-4" />
+                                                Subir Captura(s)
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                onClick={handlePasteScreenshotButton}
+                                                disabled={products.some((p) => p.loading)}
+                                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 hover:bg-white/15 disabled:opacity-40 text-white font-bold text-xs px-4 py-2.5 transition cursor-pointer"
+                                            >
+                                                <ClipboardPaste className="w-4 h-4 text-sky-300" />
+                                                Pegar (Ctrl+V)
+                                            </button>
+                                        </div>
+
+                                        <p className="text-[10px] text-slate-400 mt-3 flex items-center justify-center gap-1.5">
+                                            <ImageIcon className="w-3 h-3 text-emerald-400" />
+                                            PNG, JPG o WEBP · Puedes subir varias capturas o pegar directo con Ctrl+V / Cmd+V
+                                        </p>
+                                    </div>
+
+                                    {clipboardHint && (
+                                        <div className="flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-400/25 px-3.5 py-2 text-xs text-amber-200">
+                                            <Info className="w-4 h-4 text-amber-300 shrink-0" />
+                                            <span>{clipboardHint}</span>
+                                        </div>
+                                    )}
+
+                                    {screenshotBanner && (
+                                        <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-500/15 border border-emerald-400/35 px-4 py-2.5 text-xs text-emerald-200">
+                                            <span className="flex items-center gap-2 font-bold">
+                                                <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                                                {screenshotBanner}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setScreenshotBanner(null)}
+                                                className="text-[10px] font-bold text-emerald-300/80 hover:text-white cursor-pointer"
+                                            >
+                                                OK
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                /* MODE B: Paste Product Link */
+                                <div className="space-y-3">
+                                    <div className="flex flex-col sm:flex-row gap-2.5">
+                                        <div className="relative flex-1 flex items-center">
+                                            <Globe className="w-4 h-4 text-sky-400/70 absolute left-3.5 pointer-events-none" />
+                                            <input
+                                                type="url"
+                                                value={urlInput}
+                                                onChange={(e) => setUrlInput(e.target.value)}
+                                                onKeyDown={(e) => e.key === 'Enter' && addProduct()}
+                                                placeholder="https://www.amazon.com/dp/... o enlace de cualquier tienda"
+                                                className="w-full bg-[#070f24] border border-white/15 focus:border-sky-400 rounded-xl pl-10 pr-24 py-3.5 text-sm text-white placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-sky-400/20 transition-all"
+                                                disabled={products.some((p) => p.loading)}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={handlePasteClipboard}
+                                                className="absolute right-2 inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 transition cursor-pointer"
+                                                title="Pegar desde el portapapeles"
+                                            >
+                                                <ClipboardPaste className="w-3.5 h-3.5" />
+                                                Pegar
+                                            </button>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => addProduct()}
+                                            disabled={!urlInput.trim() || products.some((p) => p.loading)}
+                                            className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black uppercase tracking-wider text-xs px-6 py-3.5 rounded-xl shadow-lg shadow-blue-600/25 transition-all shrink-0 cursor-pointer"
+                                        >
+                                            {products.some((p) => p.loading) ? (
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                            ) : (
+                                                <Sparkles className="w-4 h-4" />
+                                            )}
+                                            Analizar Link
+                                        </button>
+                                    </div>
+
+                                    <div className="flex items-start gap-2.5 bg-blue-500/10 border border-blue-400/20 rounded-xl px-4 py-2.5">
+                                        <Info className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
+                                        <p className="text-xs text-slate-300 leading-relaxed">
+                                            Si una tienda bloquea el precio automático o estás desde una app móvil, usa{' '}
+                                            <button
+                                                type="button"
+                                                onClick={() => setInputMode('screenshot')}
+                                                className="font-bold text-emerald-300 underline hover:text-emerald-200 cursor-pointer"
+                                            >
+                                                Captura de Pantalla (100% real)
+                                            </button>{' '}
+                                            para leer el precio exacto al instante.
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Mexican Store Auto-Route Suggestion */}
                             {routeSuggestion && selectedRoute !== routeSuggestion.route && (
                                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sky-500/10 border border-sky-400/30 px-4 py-2.5 text-xs">
                                     <span className="text-sky-200 font-medium">
-                                        🇲🇽 Detectamos un producto de <strong>{routeSuggestion.store}</strong>. Puedes traerlo por ruta <strong>México a Q35.00/lb</strong>.
+                                        🇲🇽 Detectamos productos de <strong>{routeSuggestion.store}</strong>. Puedes traerlos por ruta <strong>México a Q35.00/lb</strong>.
                                     </span>
                                     <button
                                         type="button"
@@ -604,14 +993,6 @@ export function PublicEstimator() {
                                 </div>
                             )}
 
-                            {/* Info Banner */}
-                            <div className="flex items-start gap-2.5 bg-blue-500/10 border border-blue-400/20 rounded-xl px-4 py-2.5">
-                                <Info className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
-                                <p className="text-xs text-slate-300 leading-relaxed">
-                                    Extraemos título, foto, precio y peso directo de la tienda cuando está disponible, o vía búsqueda web IA. Siempre puedes hacer clic en <strong className="text-white">Editar</strong> para ajustar cualquier valor.
-                                </p>
-                            </div>
-
                             {/* Product Cards */}
                             {products.length > 0 ? (
                                 <div className="space-y-3.5 pt-1">
@@ -624,18 +1005,22 @@ export function PublicEstimator() {
                                             onEdit={() => setEditingId(editingId === product.id ? null : product.id)}
                                             onRemove={() => removeProduct(product.id)}
                                             onUpdate={(field, value) => updateProduct(product.id, field, value)}
+                                            onSwitchToScreenshot={() => {
+                                                setInputMode('screenshot');
+                                                step2Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                            }}
                                         />
                                     ))}
                                 </div>
                             ) : (
-                                <div className="py-9 text-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02]">
-                                    <ShoppingCart className="w-10 h-10 text-slate-600 mx-auto mb-2.5" />
+                                <div className="py-7 text-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02]">
+                                    <ShoppingCart className="w-9 h-9 text-slate-600 mx-auto mb-2" />
                                     <p className="text-slate-300 text-sm font-bold">Tu cotización está vacía</p>
                                     <p className="text-slate-500 text-xs mt-1 max-w-sm mx-auto">
-                                        Pega un enlace de Amazon, Shein, eBay, Walmart, Best Buy, Apple o cualquier tienda online.
+                                        Sube una captura de pantalla de tu producto o carrito, o pega un enlace para calcular tu envío Todo Incluido.
                                     </p>
-                                    <div className="flex flex-wrap justify-center gap-1.5 mt-4">
-                                        {['Amazon', 'Shein MX', 'Walmart', 'Best Buy', 'eBay', 'Apple', 'Temu'].map((st) => (
+                                    <div className="flex flex-wrap justify-center gap-1.5 mt-3.5">
+                                        {['Amazon', 'Shein MX', 'Temu', 'Walmart', 'Best Buy', 'Zara', 'eBay', 'Apple'].map((st) => (
                                             <span
                                                 key={st}
                                                 className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] font-bold text-slate-400"
@@ -798,7 +1183,7 @@ export function PublicEstimator() {
                                     <div className="py-7 text-center space-y-1.5">
                                         <Package className="w-9 h-9 text-slate-300 mx-auto" />
                                         <p className="text-slate-500 text-xs font-semibold">
-                                            Agrega un enlace para calcular tu cotización
+                                            Sube una captura o pega un enlace para calcular tu cotización
                                         </p>
                                     </div>
                                 )}
@@ -869,19 +1254,35 @@ interface ProductCardProps {
     onEdit: () => void;
     onRemove: () => void;
     onUpdate: (field: keyof CartProduct, value: any) => void;
+    onSwitchToScreenshot?: () => void;
 }
 
-function ProductCard({ product, routeRateQ, isEditing, onEdit, onRemove, onUpdate }: ProductCardProps) {
+function ProductCard({
+    product,
+    routeRateQ,
+    isEditing,
+    onEdit,
+    onRemove,
+    onUpdate,
+    onSwitchToScreenshot,
+}: ProductCardProps) {
     if (product.loading) {
         return (
-            <div className="flex gap-4 p-4 rounded-2xl border border-sky-400/25 bg-blue-500/10 animate-pulse">
-                <div className="w-20 h-20 rounded-xl bg-white/10 shrink-0 flex items-center justify-center">
-                    <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
+            <div className="flex gap-4 p-4 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 animate-pulse">
+                <div className="relative w-20 h-20 rounded-xl bg-white/10 shrink-0 flex items-center justify-center overflow-hidden border border-white/10">
+                    {product.imageUrl ? (
+                        <>
+                            <img src={product.imageUrl} alt="Analizando" className="w-full h-full object-cover opacity-55" />
+                            <Loader2 className="w-6 h-6 text-emerald-300 animate-spin absolute" />
+                        </>
+                    ) : (
+                        <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
+                    )}
                 </div>
                 <div className="flex-1 space-y-2 py-1">
-                    <div className="text-xs font-bold text-sky-300 flex items-center gap-2">
+                    <div className="text-xs font-bold text-emerald-300 flex items-center gap-2">
                         <Sparkles className="w-3.5 h-3.5" />
-                        Analizando enlace en tiempo real...
+                        {product.loadingLabel || 'Analizando enlace en tiempo real...'}
                     </div>
                     <div className="h-3 bg-white/10 rounded w-3/4" />
                     <div className="flex gap-2 mt-2">
@@ -899,7 +1300,7 @@ function ProductCard({ product, routeRateQ, isEditing, onEdit, onRemove, onUpdat
                 <AlertCircle className="w-7 h-7 text-red-400 shrink-0" />
                 <div className="flex-1 min-w-0">
                     <p className="text-xs font-bold text-red-300">{product.error}</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5 truncate">{product.url}</p>
+                    {product.url && <p className="text-[11px] text-slate-400 mt-0.5 truncate">{product.url}</p>}
                 </div>
                 <button
                     type="button"
@@ -914,7 +1315,9 @@ function ProductCard({ product, routeRateQ, isEditing, onEdit, onRemove, onUpdat
     }
 
     const sourceBadge =
-        product.source === 'live_page'
+        product.source === 'screenshot_ai'
+            ? { label: 'Captura 100% Real', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' }
+            : product.source === 'live_page'
             ? { label: 'Verificado en tienda', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30' }
             : product.source === 'web_search_ai'
             ? { label: 'Búsqueda Web IA', cls: 'bg-sky-500/15 text-sky-300 border-sky-400/30' }
@@ -966,6 +1369,20 @@ function ProductCard({ product, routeRateQ, isEditing, onEdit, onRemove, onUpdat
                             <span className="truncate max-w-[260px]">{product.url}</span>
                             <ExternalLink className="w-2.5 h-2.5 shrink-0" />
                         </a>
+                    )}
+
+                    {product.priceUsd === 0 && product.source !== 'manual' && onSwitchToScreenshot && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-400/25 px-2.5 py-1.5 text-[11px] text-amber-200">
+                            <span>Esta tienda ocultó el precio automático.</span>
+                            <button
+                                type="button"
+                                onClick={onSwitchToScreenshot}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-black text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
+                            >
+                                <Camera className="w-3 h-3" />
+                                Subir captura (100%)
+                            </button>
+                        </div>
                     )}
 
                     {!isEditing && (

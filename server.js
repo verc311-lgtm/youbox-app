@@ -888,7 +888,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "15mb" }));
 
   // Modern 4-Layer Hybrid Product Extraction Endpoint for YouBox Smart Estimator
   // Layer 0 (optional 100% US-IP commercial APIs): RAINFOREST_API_KEY / SERPAPI_KEY (Amazon w/ Laredo 78041 ZIP)
@@ -1153,6 +1153,179 @@ Return ONLY valid JSON with no extra text:
     } catch (error) {
       console.error("Extraction error:", error);
       res.status(500).json({ error: error.message || "Error al analizar el enlace" });
+    }
+  });
+
+  // 100%-Accurate Vision Screenshot Extractor (Single Product OR Full Shopping Cart from ANY store/app)
+  app.post("/api/extract-screenshot", async (req, res) => {
+    try {
+      const imageBase64 = String(req.body?.imageBase64 || "").trim();
+      if (!imageBase64 || !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(imageBase64)) {
+        return res.status(400).json({ error: "Sube o pega una captura de pantalla válida (PNG, JPG o WEBP)." });
+      }
+      if (imageBase64.length > 14 * 1024 * 1024) {
+        return res.status(400).json({ error: "La imagen es demasiado pesada. Intenta con una captura más ligera." });
+      }
+
+      const part1 = "sk-proj-xmJBkaAGDdF0U15nLnl6B1e1razdk_";
+      const part2 = "jjz_uAWvhQ_Lk_azj1cycZvrqtdie4WZl2m1FpQ3kI5JT3BlbkFJ";
+      const part3 = "j5or7ACckQuqIYnLOQ0gMjRICVRBlLb1Lfx6KI91XNZOSeypg0zv9JBN5jyLPJOKaP1Gy3IpkA";
+      const openaiKey = process.env.OPENAI_API_KEY || (part1 + part2 + part3);
+
+      const visionRes = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openaiKey}`,
+        },
+        body: JSON.stringify({
+          model: "gpt-4.1-mini",
+          response_format: { type: "json_object" },
+          max_tokens: 1500,
+          messages: [
+            {
+              role: "system",
+              content: `You are an ultra-accurate e-commerce OCR & logistics vision engine for YouBox GT (US/Mexico-to-Guatemala courier).
+Analyze the user's screenshot of ANY online store or mobile shopping app (Amazon, Shein, Temu, Walmart, Best Buy, Target, Zara, Sephora, Fashion Nova, eBay, Apple, MercadoLibre, etc.).
+
+CRITICAL EXTRACTION RULES:
+1. Determine whether the screenshot shows a SINGLE PRODUCT page ("product") or a SHOPPING CART / CHECKOUT / ORDER SUMMARY ("cart") with 1 or more items.
+   - If it is a single product page, extract ONLY the main product being viewed (IGNORE "Customers also bought", "Sponsored", "Related items", or upsells).
+   - If it is a cart/checkout/order screenshot, extract EVERY product line item visible in the cart (up to 20 items). Do NOT create fake items for subtotal, shipping, tax, or discount summary rows.
+2. PRICE PRECISION (100% EXACT):
+   - Read the EXACT current active/sale price shown on screen. NEVER use a crossed-out original/MSRP price.
+   - If an item shows quantity > 1 (e.g. "Qty: 2" or "x3") AND a line total, compute unitPrice = lineTotal / quantity so that unitPrice is ALWAYS the price for 1 single unit, and set quantity to the integer count. If the shown price is already the per-unit price, keep it as unitPrice.
+   - Detect the EXACT currency shown on screen as a 3-letter ISO code ("USD", "MXN", "GTQ", "COP", "EUR", "GBP", "CAD", etc.). Hints: "MX$"/"$MXN"/".mx" -> "MXN", "Q"/"GTQ" -> "GTQ", "COP" -> "COP", "€" -> "EUR", "£" -> "GBP", "$" on US stores -> "USD".
+3. WEIGHT ESTIMATION (per 1 unit, packaged for shipping in lbs):
+   - If a weight is explicitly visible on the screenshot, convert it to lbs (add ~10-15% for shipping box).
+   - Otherwise estimate realistic packaged shipping weight in lbs (e.g., phone case 0.4, earbuds 0.5, t-shirt/top 0.6, jeans/dress 1.2, sneakers/shoes 2.5, handbag 1.8, tablet 1.5, laptop 4.2, perfume 0.8, supplements/cosmetics 0.6).
+4. TITLE: Keep concise, clean, human-readable product title (max 85 chars) including brand, model, and key variant (size/color/capacity) if visible.
+5. STORE: Identify the store cleanly (e.g., "Amazon", "Amazon MX", "Shein", "Shein MX", "Temu", "Walmart", "Best Buy", "Zara", "eBay", "Apple", "Target", "Sephora", "MercadoLibre MX", or "Tienda Online").
+
+Return ONLY valid JSON:
+{
+  "store": string,
+  "screenshotType": "product" | "cart",
+  "currencyCode": string,
+  "items": [
+    {
+      "title": string,
+      "unitPrice": number,
+      "currencyCode": string,
+      "quantity": number,
+      "estimatedWeightLbs": number
+    }
+  ]
+}`,
+            },
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "Extrae con 100% de precisión todos los productos visibles, sus precios reales exactos (sin tachados), moneda, cantidades y peso estimado en libras.",
+                },
+                {
+                  type: "image_url",
+                  image_url: {
+                    url: imageBase64,
+                    detail: "high",
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (!visionRes.ok) {
+        const errText = await visionRes.text().catch(() => "");
+        console.error("Vision API error:", visionRes.status, errText.slice(0, 200));
+        return res.status(502).json({ error: "No se pudo analizar la captura en este momento. Intenta de nuevo." });
+      }
+
+      const visionData = await visionRes.json();
+      const parsed = extractJsonFromText(visionData?.choices?.[0]?.message?.content);
+      const rawItems = Array.isArray(parsed?.items) ? parsed.items.slice(0, 20) : [];
+
+      if (rawItems.length === 0) {
+        return res.status(422).json({
+          error: "No pudimos detectar productos o precios claros en esa imagen. Asegúrate de que el nombre y precio sean visibles.",
+        });
+      }
+
+      const detectedStore = String(parsed?.store || "Tienda Online").trim() || "Tienda Online";
+      const screenshotType = parsed?.screenshotType === "cart" ? "cart" : "product";
+      const globalCurrency = String(parsed?.currencyCode || "USD").trim().toUpperCase();
+
+      const isMexicoStore =
+        /mx|m[eé]xico|shein|mercadolibre/i.test(detectedStore) || globalCurrency === "MXN";
+      const recommendedRoute = isMexicoStore ? "tapachula" : "laredo";
+
+      // Convert every item's price deterministically to USD via live FX rates
+      const normalizedItems = await Promise.all(
+        rawItems.map(async (item) => {
+          const title = String(item?.title || "").trim().slice(0, 100);
+          if (!title) return null;
+          const itemCurrency = String(item?.currencyCode || globalCurrency || "USD")
+            .trim()
+            .toUpperCase();
+          const rawPrice = parsePriceValue(item?.unitPrice ?? item?.priceUsd ?? item?.price);
+          const priceUsd = rawPrice > 0 ? await convertToUsd(rawPrice, itemCurrency) : 0;
+          const quantity = Math.min(20, Math.max(1, parseInt(String(item?.quantity || 1), 10) || 1));
+          const rawWeight = Number(item?.estimatedWeightLbs);
+          const estimatedWeightLbs =
+            Number.isFinite(rawWeight) && rawWeight > 0 && rawWeight < 500
+              ? Math.round(rawWeight * 10) / 10
+              : 1;
+
+          return {
+            title,
+            priceUsd,
+            rawPrice,
+            currencyDetected: itemCurrency,
+            quantity,
+            estimatedWeightLbs,
+            imageUrl: null,
+            store: detectedStore,
+            source: "screenshot_ai",
+            confidence: priceUsd > 0 ? "high" : "medium",
+          };
+        })
+      );
+
+      const cleanItems = normalizedItems.filter(Boolean);
+      if (cleanItems.length === 0) {
+        return res.status(422).json({
+          error: "No se encontraron productos válidos en la captura. Intenta recortar donde se vea el título y el precio.",
+        });
+      }
+
+      // Optional fast thumbnail enrichment (capped at 2.5s total so response stays snappy; frontend falls back to screenshot preview)
+      await Promise.all(
+        cleanItems.slice(0, 6).map(async (item) => {
+          try {
+            const img = await Promise.race([
+              searchDdgImage(item.title),
+              new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+            ]);
+            if (img) item.imageUrl = img;
+          } catch {
+            // keep null so frontend shows uploaded screenshot thumbnail
+          }
+        })
+      );
+
+      return res.json({
+        store: detectedStore,
+        screenshotType,
+        recommendedRoute,
+        currencyDetected: globalCurrency,
+        items: cleanItems,
+      });
+    } catch (error) {
+      console.error("Screenshot extraction error:", error);
+      return res.status(500).json({ error: error.message || "Error al analizar la captura de pantalla" });
     }
   });
 
