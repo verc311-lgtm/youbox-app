@@ -16,7 +16,7 @@ const DEPARTAMENTOS = [
     { nombre: 'Jutiapa', envio: 35 },
     { nombre: 'Petén', envio: 35 },
     { nombre: 'Quetzaltenango', envio: 0, destacada: true },
-    { nombre: 'Quiché', envio: 0, destacada: true },
+    { nombre: 'Quiché', envio: 35 },
     { nombre: 'Retalhuleu', envio: 35 },
     { nombre: 'Sacatepéquez', envio: 35 },
     { nombre: 'San Marcos', envio: 35 },

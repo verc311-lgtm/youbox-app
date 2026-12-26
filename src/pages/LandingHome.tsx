@@ -109,7 +109,7 @@ const FAQS = [
   },
   {
     q: '¿Entregan en toda Guatemala?',
-    a: 'Sí. Retiro sin costo adicional en nuestras sedes activas (Quetzaltenango y Quiché) y envío seguro a los 22 departamentos del país por Q35.',
+    a: 'Sí. Retiro sin costo adicional en nuestra Sede Central en Quetzaltenango (Plaza Monterrey) y envío seguro a los 22 departamentos del país por Q35.',
   },
   {
     q: '¿Pueden comprar por mí si no tengo tarjeta internacional?',
@@ -144,7 +144,6 @@ export function LandingHome() {
   const [rates, setRates] = useState(DEFAULT_RATES);
   const [sucursales, setSucursales] = useState<SucursalItem[]>([
     { id: 'central', nombre: 'Sede Central (Quetzaltenango)', prefijo_casillero: 'YBG', activa: true },
-    { id: 'quiche', nombre: 'Sede Quiché', prefijo_casillero: 'YBQ', activa: true },
   ]);
 
   // Interactive UI states
@@ -221,7 +220,12 @@ export function LandingHome() {
         }
 
         if (sucursalesRes.data && sucursalesRes.data.length > 0) {
-          setSucursales(sucursalesRes.data as SucursalItem[]);
+          const activeBranches = (sucursalesRes.data as SucursalItem[]).filter(
+            (s) => !s.nombre.toLowerCase().includes('quich') && s.prefijo_casillero?.toUpperCase() !== 'YBQ'
+          );
+          if (activeBranches.length > 0) {
+            setSucursales(activeBranches);
+          }
         }
       } catch {
         // Fallback defaults handle initial render seamlessly
@@ -1128,11 +1132,11 @@ export function LandingHome() {
                 </div>
                 <h3 className="text-xl font-black text-slate-900">Pre-Alertas y Entrega GT</h3>
                 <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-                  Constancia PDF inmediata, respaldo de seguro y entrega gratis en sedes o por Q35 a los 22 departamentos.
+                  Constancia PDF inmediata, respaldo de seguro y retiro gratis en nuestra sede central o envío por Q35 a los 22 departamentos.
                 </p>
               </div>
               <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-700">
-                <span>Sedes Xela & Quiché</span>
+                <span>Sede Central Xela</span>
                 <span className="rounded-full bg-emerald-50 text-emerald-700 px-2.5 py-0.5">Retiro Q0</span>
               </div>
             </motion.div>
@@ -1163,7 +1167,7 @@ export function LandingHome() {
                 num: '01',
                 icon: UserPlus,
                 title: 'Activa tu casillero gratis',
-                desc: 'Regístrate en segundos, elige tu sede (Quetzaltenango o Quiché) y recibe tu código único con tus 3 bodegas.',
+                desc: 'Regístrate en segundos y recibe al instante tu código único (YBG) con tus 3 direcciones de bodega en USA y México.',
                 cta: 'Crear cuenta ahora',
                 to: '/register',
               },
@@ -1329,7 +1333,7 @@ export function LandingHome() {
                           : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      Recoger en Sede (Xela / Quiché) · Q0
+                      Recoger en Sede Central (Xela) · Q0
                     </button>
                     <button
                       type="button"
@@ -1472,7 +1476,7 @@ export function LandingHome() {
             <div id="contacto" className="lg:col-span-6 space-y-5">
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-indigo-700">
-                  Sedes y Contacto
+                  Sede Central y Contacto
                 </span>
                 <h2
                   className="mt-3 text-3xl font-black text-slate-900 tracking-tight"
@@ -1483,7 +1487,7 @@ export function LandingHome() {
               </div>
 
               {/* Branches */}
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className={`grid gap-3 ${sucursales.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
                 {sucursales.map((s) => (
                   <div
                     key={s.id}
