@@ -34,6 +34,8 @@ import {
   Copy,
   Check,
   Radar,
+  Calendar,
+  Info,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -72,14 +74,18 @@ const DEFAULT_EMPRESA: EmpresaConfig = {
   logo_url: 'https://youboxgt.online/wp-content/uploads/2024/10/Manual-de-logo-YouBoxGt-03-1.png',
 };
 
+// Tarifas Todo Incluido vigentes a partir del 1 de enero de 2027
 const DEFAULT_RATES = {
-  laredo: 60,
-  greensboro: 55,
+  laredo: 70,
+  greensboro: 59,
   tapachula: 35,
   sheinSobre: 20,
   sheinBolsa: 35,
   sheinCaja: 100,
 };
+
+const TARIFF_EFFECTIVE_DATE = 'A partir del 1 de enero de 2027';
+const LAREDO_CARGO_EXPRESO_MIN_LBS = 5;
 
 const STORES = [
   { name: 'Amazon', url: 'https://www.amazon.com/' },
@@ -101,7 +107,7 @@ const FAQS = [
   },
   {
     q: '¿Cómo funcionan las tarifas de Shein desde México?',
-    a: 'Envías tus pedidos de Shein México a nuestra bodega en Tapachula, Chiapas. Ofrecemos tarifas fijas por empaque (Sobre, Bolsa o Caja) y tarifa por libra para pedidos más grandes.',
+    a: 'Envías tus pedidos de Shein México a nuestra bodega en Tapachula, Chiapas. Ofrecemos tarifas fijas por empaque (Sobre, Bolsa o Caja) y tarifa todo incluido de Q35.00 por libra para pedidos más grandes.',
   },
   {
     q: '¿Cómo y cuándo hago una pre-alerta?',
@@ -109,7 +115,7 @@ const FAQS = [
   },
   {
     q: '¿Entregan en toda Guatemala?',
-    a: 'Sí. Retiro sin costo adicional en nuestra Sede Central en Quetzaltenango (Plaza Monterrey) y envío seguro a los 22 departamentos del país por Q35.',
+    a: 'Sí. Retiro sin costo adicional en nuestra Sede Central en Quetzaltenango (Plaza Monterrey) y envío seguro a los 22 departamentos del país por Q35. Además, en Laredo terrestre incluimos envío por Cargo Expreso a partir de 5 lb.',
   },
   {
     q: '¿Pueden comprar por mí si no tengo tarjeta internacional?',
@@ -202,9 +208,10 @@ export function LandingHome() {
         }
 
         if (tarifasRes.data && tarifasRes.data.length > 0) {
+          // Mantenemos las tarifas Todo Incluido 2027 (Laredo Q70, Carolina del Norte Q59, México Q35)
+          // en el tarifario público del Home y sincronizamos las tarifas fijas de Shein desde Supabase.
           const nextRates = { ...DEFAULT_RATES };
           for (const t of tarifasRes.data as unknown as TarifaItem[]) {
-            const bodegaName = (t.bodegas?.nombre || '').toLowerCase();
             const serviceName = (t.nombre_servicio || '').toLowerCase();
             const val = Number(t.tarifa_q);
             if (!val) continue;
@@ -212,9 +219,6 @@ export function LandingHome() {
             if (serviceName.includes('shein') && serviceName.includes('sobre')) nextRates.sheinSobre = val;
             else if (serviceName.includes('shein') && serviceName.includes('bolsa')) nextRates.sheinBolsa = val;
             else if (serviceName.includes('shein') && serviceName.includes('caja')) nextRates.sheinCaja = val;
-            else if (bodegaName.includes('laredo') && t.tipo_cobro === 'por_libra') nextRates.laredo = val;
-            else if (bodegaName.includes('greensboro') && t.tipo_cobro === 'por_libra') nextRates.greensboro = val;
-            else if (bodegaName.includes('tapachula') && t.tipo_cobro === 'por_libra') nextRates.tapachula = val;
           }
           setRates(nextRates);
         }
@@ -246,38 +250,41 @@ export function LandingHome() {
         id: 'laredo' as RouteId,
         flag: '🇺🇸',
         name: 'Laredo, Texas',
-        mode: 'Vía Terrestre USA',
-        rate: `Q${rates.laredo}/lb`,
+        shortName: 'Laredo',
+        mode: 'Vía Terrestre USA · Todo Incluido',
+        rate: `Q${rates.laredo.toFixed(2)}/lb`,
         rateNum: rates.laredo,
         address: '1900 Justo Penn St, Suite YBG-TU-ID',
         city: 'Laredo, TX 78041',
-        highlight: 'Salidas constantes desde frontera USA para compras rápidas.',
-        badge: 'Más popular',
+        highlight: 'Tarifa todo incluido. Incluye envío por Cargo Expreso a partir de 5 lb.',
+        badge: 'Cargo Expreso ≥ 5 lb',
         icon: Truck,
       },
       greensboro: {
         id: 'greensboro' as RouteId,
         flag: '🇺🇸',
-        name: 'Greensboro, NC',
-        mode: 'Vía Marítima USA',
-        rate: `Q${rates.greensboro}/lb`,
+        name: 'Carolina del Norte',
+        shortName: 'Carolina del Norte',
+        mode: 'Greensboro, NC · Todo Incluido',
+        rate: `Q${rates.greensboro.toFixed(2)}/lb`,
         rateNum: rates.greensboro,
         address: '4100 Tulsa Dr, Suite YBG-TU-ID',
         city: 'Greensboro, NC 27406',
-        highlight: 'Mejor tarifa por libra para consolidados y cajas grandes.',
+        highlight: 'Tarifa todo incluido desde Greensboro, NC. Mejor ahorro para consolidados y cajas grandes.',
         badge: 'Mejor ahorro',
         icon: Ship,
       },
       tapachula: {
         id: 'tapachula' as RouteId,
         flag: '🇲🇽',
-        name: 'Tapachula, Chiapas',
-        mode: 'Vía Terrestre México',
-        rate: `Q${rates.tapachula}/lb`,
+        name: 'México (Tapachula)',
+        shortName: 'México',
+        mode: 'Tapachula, Chiapas · Todo Incluido',
+        rate: `Q${rates.tapachula.toFixed(2)}/lb`,
         rateNum: rates.tapachula,
         address: 'Calle El Carmen Mz 6 Casa 4 + YBG-TU-ID',
         city: 'Tapachula, Chiapas CP 30799',
-        highlight: `Ideal para Shein MX (Sobre Q${rates.sheinSobre} · Bolsa Q${rates.sheinBolsa} · Caja Q${rates.sheinCaja}).`,
+        highlight: `Tarifa todo incluido desde México. También tarifas fijas Shein (Sobre Q${rates.sheinSobre} · Bolsa Q${rates.sheinBolsa} · Caja Q${rates.sheinCaja}).`,
         badge: 'Especial Shein',
         icon: Package,
       },
@@ -292,17 +299,18 @@ export function LandingHome() {
 
   const calcResult = useMemo(() => {
     const isFixed = calcRoute.startsWith('shein_');
+    const cargoExpresoIncluded = calcRoute === 'laredo' && calcWeight >= LAREDO_CARGO_EXPRESO_MIN_LBS;
     let flete = 0;
     let label = '';
     if (calcRoute === 'laredo') {
       flete = calcWeight * rates.laredo;
-      label = `Laredo, TX (Terrestre USA) · ${calcWeight} lb × Q${rates.laredo}`;
+      label = `Laredo (Terrestre USA · Todo Incluido) · ${calcWeight} lb × Q${rates.laredo.toFixed(2)}`;
     } else if (calcRoute === 'greensboro') {
       flete = calcWeight * rates.greensboro;
-      label = `Greensboro, NC (Marítimo USA) · ${calcWeight} lb × Q${rates.greensboro}`;
+      label = `Carolina del Norte (Greensboro, NC · Todo Incluido) · ${calcWeight} lb × Q${rates.greensboro.toFixed(2)}`;
     } else if (calcRoute === 'tapachula') {
       flete = calcWeight * rates.tapachula;
-      label = `Tapachula, MX (Terrestre México) · ${calcWeight} lb × Q${rates.tapachula}`;
+      label = `México (Tapachula · Todo Incluido) · ${calcWeight} lb × Q${rates.tapachula.toFixed(2)}`;
     } else if (calcRoute === 'shein_sobre') {
       flete = rates.sheinSobre;
       label = 'Shein México · Tarifa fija Sobre';
@@ -313,9 +321,10 @@ export function LandingHome() {
       flete = rates.sheinCaja;
       label = 'Shein México · Tarifa fija Caja';
     }
-    const envioLocal = calcDeptoDelivery === 'depto' ? 35 : 0;
+    const envioLocal = calcDeptoDelivery === 'depto' ? (cargoExpresoIncluded ? 0 : 35) : 0;
     return {
       isFixed,
+      cargoExpresoIncluded,
       flete,
       envioLocal,
       total: flete + envioLocal,
@@ -338,10 +347,16 @@ export function LandingHome() {
   };
 
   const handleCalcWhatsApp = () => {
+    const entregaLabel =
+      calcDeptoDelivery === 'depto'
+        ? calcResult.cargoExpresoIncluded
+          ? 'Envío por Cargo Expreso incluido (Laredo ≥ 5 lb)'
+          : 'Envío departamental (+Q35)'
+        : 'Recoger en sede (Gratis)';
     const msg =
       `¡Hola YouBox GT! 👋 Hice una cotización en la web:\n\n` +
       `📦 *Modalidad:* ${calcResult.label}\n` +
-      `🚚 *Entrega:* ${calcDeptoDelivery === 'depto' ? 'Envío departamental (+Q35)' : 'Recoger en sede (Gratis)'}\n` +
+      `🚚 *Entrega:* ${entregaLabel}\n` +
       `💙 *Total estimado:* Q${calcResult.total.toFixed(2)}\n\n` +
       `¿Me ayudan a coordinar mi envío?`;
     window.open(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
@@ -364,7 +379,8 @@ export function LandingHome() {
   };
 
   const navLinks = [
-    { label: 'Bodegas y Tarifas', href: '#plataforma' },
+    { label: 'Tarifario', href: '#tarifas' },
+    { label: 'Bodegas', href: '#plataforma' },
     { label: 'Cómo funciona', href: '#como-funciona' },
     { label: 'Calculadora', href: '#calculadora' },
     { label: 'Preguntas', href: '#faq' },
@@ -563,8 +579,8 @@ export function LandingHome() {
                 </h1>
                 <p className="text-base sm:text-lg text-slate-300/90 leading-relaxed max-w-xl">
                   Obtén gratis tu casillero en <span className="text-white font-semibold">Laredo TX</span>,{' '}
-                  <span className="text-white font-semibold">Greensboro NC</span> y{' '}
-                  <span className="text-white font-semibold">Tapachula MX</span>. Controla tus paquetes,
+                  <span className="text-white font-semibold">Carolina del Norte (Greensboro NC)</span> y{' '}
+                  <span className="text-white font-semibold">México (Tapachula)</span>. Controla tus paquetes,
                   pre-alertas y pagos desde una sola app en tiempo real.
                 </p>
               </div>
@@ -633,30 +649,38 @@ export function LandingHome() {
                               : 'bg-[#060c1f] border-white/10 text-slate-400 hover:text-white'
                           }`}
                         >
-                          <div className="text-[11px] font-bold truncate">{hubs[id].flag} {hubs[id].name.split(',')[0]}</div>
+                          <div className="text-[11px] font-bold truncate">{hubs[id].flag} {hubs[id].shortName}</div>
                           <div className="text-[11px] font-black text-sky-300">{hubs[id].rate}</div>
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#060c1f] border border-white/10 px-4 py-3">
-                      <div className="flex-1">
-                        <div className="flex justify-between text-[11px] font-semibold text-slate-400 mb-1">
-                          <span>Peso estimado</span>
-                          <span className="text-sky-300 font-mono font-bold">{heroWeight} lb</span>
+                    <div className="rounded-2xl bg-[#060c1f] border border-white/10 px-4 py-3 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex-1">
+                          <div className="flex justify-between text-[11px] font-semibold text-slate-400 mb-1">
+                            <span>Peso estimado</span>
+                            <span className="text-sky-300 font-mono font-bold">{heroWeight} lb</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1}
+                            max={25}
+                            value={heroWeight}
+                            onChange={(e) => setHeroWeight(Number(e.target.value))}
+                            className="w-full accent-sky-400 cursor-pointer"
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min={1}
-                          max={25}
-                          value={heroWeight}
-                          onChange={(e) => setHeroWeight(Number(e.target.value))}
-                          className="w-full accent-sky-400 cursor-pointer"
-                        />
+                        <div className="text-right pl-3 border-l border-white/10 shrink-0">
+                          <span className="block text-[10px] uppercase font-bold text-slate-400">Todo incluido</span>
+                          <span className="text-xl font-black text-white">Q{heroEstimate.toFixed(2)}</span>
+                        </div>
                       </div>
-                      <div className="text-right pl-3 border-l border-white/10 shrink-0">
-                        <span className="block text-[10px] uppercase font-bold text-slate-400">Estimado</span>
-                        <span className="text-xl font-black text-white">Q{heroEstimate}</span>
-                      </div>
+                      {heroRoute === 'laredo' && heroWeight >= LAREDO_CARGO_EXPRESO_MIN_LBS && (
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 pt-1 border-t border-white/5">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          Incluye envío por Cargo Expreso (Laredo ≥ 5 lb)
+                        </div>
+                      )}
                     </div>
                     <div className="flex gap-2">
                       <Link
@@ -667,10 +691,10 @@ export function LandingHome() {
                         Cotizar con Link (IA)
                       </Link>
                       <a
-                        href="#calculadora"
+                        href="#tarifas"
                         className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-white/10 transition"
                       >
-                        Ver Shein
+                        Ver Tarifario
                       </a>
                     </div>
                   </div>
@@ -812,24 +836,24 @@ export function LandingHome() {
                     <g onClick={() => setActiveHub('laredo')} className="cursor-pointer">
                       {activeHub === 'laredo' && <circle cx="145" cy="78" r="24" fill="url(#nodeGlow)" />}
                       <circle cx="145" cy="78" r="7" fill={activeHub === 'laredo' ? '#38bdf8' : '#1d4ed8'} stroke="#fff" strokeWidth="2" />
-                      <rect x="42" y="34" width="128" height="32" rx="10" fill={activeHub === 'laredo' ? '#1d4ed8' : '#0f172a'} stroke={activeHub === 'laredo' ? '#38bdf8' : '#334155'} strokeWidth="1" />
-                      <text x="54" y="54" fill="#ffffff" fontSize="11" fontWeight="800">🇺🇸 Laredo · Q{rates.laredo}/lb</text>
+                      <rect x="38" y="34" width="136" height="32" rx="10" fill={activeHub === 'laredo' ? '#1d4ed8' : '#0f172a'} stroke={activeHub === 'laredo' ? '#38bdf8' : '#334155'} strokeWidth="1" />
+                      <text x="50" y="54" fill="#ffffff" fontSize="11" fontWeight="800">🇺🇸 Laredo · Q{rates.laredo}/lb</text>
                     </g>
 
-                    {/* Clickable Node: Greensboro NC */}
+                    {/* Clickable Node: Carolina del Norte (Greensboro NC) */}
                     <g onClick={() => setActiveHub('greensboro')} className="cursor-pointer">
                       {activeHub === 'greensboro' && <circle cx="435" cy="52" r="24" fill="url(#nodeGlow)" />}
                       <circle cx="435" cy="52" r="7" fill={activeHub === 'greensboro' ? '#38bdf8' : '#1d4ed8'} stroke="#fff" strokeWidth="2" />
-                      <rect x="336" y="10" width="154" height="32" rx="10" fill={activeHub === 'greensboro' ? '#1d4ed8' : '#0f172a'} stroke={activeHub === 'greensboro' ? '#38bdf8' : '#334155'} strokeWidth="1" />
-                      <text x="348" y="30" fill="#ffffff" fontSize="11" fontWeight="800">🇺🇸 Greensboro · Q{rates.greensboro}/lb</text>
+                      <rect x="328" y="10" width="166" height="32" rx="10" fill={activeHub === 'greensboro' ? '#1d4ed8' : '#0f172a'} stroke={activeHub === 'greensboro' ? '#38bdf8' : '#334155'} strokeWidth="1" />
+                      <text x="340" y="30" fill="#ffffff" fontSize="11" fontWeight="800">🇺🇸 Carolina N. · Q{rates.greensboro}/lb</text>
                     </g>
 
-                    {/* Clickable Node: Tapachula MX */}
+                    {/* Clickable Node: México (Tapachula) */}
                     <g onClick={() => setActiveHub('tapachula')} className="cursor-pointer">
                       {activeHub === 'tapachula' && <circle cx="245" cy="178" r="24" fill="url(#nodeGlow)" />}
                       <circle cx="245" cy="178" r="7" fill={activeHub === 'tapachula' ? '#38bdf8' : '#1d4ed8'} stroke="#fff" strokeWidth="2" />
-                      <rect x="64" y="160" width="154" height="32" rx="10" fill={activeHub === 'tapachula' ? '#1d4ed8' : '#0f172a'} stroke={activeHub === 'tapachula' ? '#38bdf8' : '#334155'} strokeWidth="1" />
-                      <text x="76" y="180" fill="#ffffff" fontSize="11" fontWeight="800">🇲🇽 Tapachula · Q{rates.tapachula}/lb</text>
+                      <rect x="76" y="160" width="142" height="32" rx="10" fill={activeHub === 'tapachula' ? '#1d4ed8' : '#0f172a'} stroke={activeHub === 'tapachula' ? '#38bdf8' : '#334155'} strokeWidth="1" />
+                      <text x="88" y="180" fill="#ffffff" fontSize="11" fontWeight="800">🇲🇽 México · Q{rates.tapachula}/lb</text>
                     </g>
 
                     {/* Destination Node: Guatemala */}
@@ -849,13 +873,13 @@ export function LandingHome() {
                       key={id}
                       type="button"
                       onClick={() => setActiveHub(id)}
-                      className={`rounded-xl px-3 py-2 text-xs font-bold border transition cursor-pointer ${
+                      className={`rounded-xl px-2.5 py-2 text-xs font-bold border transition cursor-pointer truncate ${
                         activeHub === id
                           ? 'bg-blue-600 border-sky-400 text-white shadow-md shadow-blue-600/30'
                           : 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-white hover:bg-white/[0.06]'
                       }`}
                     >
-                      {hubs[id].flag} {hubs[id].name.split(',')[0]}
+                      {hubs[id].flag} {hubs[id].shortName}
                     </button>
                   ))}
                 </div>
@@ -871,7 +895,7 @@ export function LandingHome() {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-black text-white">
                             {currentHub.flag} {currentHub.name}
                           </span>
@@ -916,6 +940,181 @@ export function LandingHome() {
               ))}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* ─── 2.5 OFFICIAL SHIPPING TARIFF TABLE (TARIFAS TODO INCLUIDO 2027) ──── */}
+      <section id="tarifas" className="bg-white py-16 sm:py-20 border-b border-slate-200/70">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#04112e] via-[#071a45] to-[#040f2a] p-6 sm:p-10 lg:p-12 shadow-[0_24px_70px_rgba(4,17,46,0.28)] border border-blue-400/20"
+          >
+            {/* Ambient Lighting */}
+            <div className="pointer-events-none absolute -top-28 -right-24 h-80 w-80 rounded-full bg-blue-500/20 blur-[110px]" />
+            <div className="pointer-events-none absolute -bottom-28 -left-20 h-72 w-72 rounded-full bg-amber-500/15 blur-[110px]" />
+
+            <div className="relative">
+              {/* Header */}
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-9">
+                <div>
+                  <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/35 bg-amber-400/10 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                    <Calendar className="h-3.5 w-3.5" />
+                    {TARIFF_EFFECTIVE_DATE}
+                  </div>
+                  <h2
+                    className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-white leading-tight"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    TARIFAS{' '}
+                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-orange-400 to-amber-300">
+                      TODO INCLUIDO
+                    </span>
+                  </h2>
+                  <p className="mt-2.5 text-sm sm:text-base text-slate-300 max-w-2xl">
+                    Tarifario oficial de envíos por libra desde nuestras bodegas en Estados Unidos y México hacia Guatemala, sin cargos ocultos.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <a
+                    href="#calculadora"
+                    className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 px-5 py-3 text-xs sm:text-sm font-black text-[#04112e] shadow-lg shadow-orange-500/25 hover:brightness-110 transition"
+                  >
+                    <Calculator className="h-4 w-4" />
+                    Calcular mi envío
+                  </a>
+                  <Link
+                    to="/register"
+                    className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-5 py-3 text-xs sm:text-sm font-bold text-white hover:bg-white/20 transition"
+                  >
+                    Abrir casillero gratis
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </div>
+              </div>
+
+              {/* 3 Official Tariff Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+                {[
+                  {
+                    id: 'laredo' as RouteId,
+                    flag: '🇺🇸',
+                    title: 'LAREDO',
+                    subtitle: 'Vía Terrestre · Laredo, Texas',
+                    price: rates.laredo,
+                    tag: 'Incluye Cargo Expreso desde 5 lb',
+                    tagHighlight: true,
+                    icon: Truck,
+                  },
+                  {
+                    id: 'greensboro' as RouteId,
+                    flag: '🇺🇸',
+                    title: 'CAROLINA DEL NORTE',
+                    subtitle: 'Bodega Greensboro, NC',
+                    price: rates.greensboro,
+                    tag: 'Tarifa Todo Incluido · Mejor ahorro',
+                    tagHighlight: false,
+                    icon: Ship,
+                  },
+                  {
+                    id: 'tapachula' as RouteId,
+                    flag: '🇲🇽',
+                    title: 'MÉXICO',
+                    subtitle: 'Vía Terrestre · Tapachula, Chiapas',
+                    price: rates.tapachula,
+                    tag: 'Ideal para compras MX y Shein',
+                    tagHighlight: false,
+                    icon: Package,
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.id}
+                      className="group relative rounded-3xl bg-white p-6 shadow-xl border border-white/80 hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between overflow-hidden"
+                    >
+                      {/* Warm orange left accent bar matching official tariff artwork */}
+                      <div className="absolute left-0 top-5 bottom-5 w-1.5 rounded-r-full bg-gradient-to-b from-amber-400 via-orange-500 to-orange-600" />
+
+                      <div className="pl-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-black uppercase tracking-wider text-[#081b44] flex items-center gap-1.5">
+                              <span>{item.flag}</span>
+                              {item.title}
+                            </p>
+                            <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                              {item.subtitle}
+                            </p>
+                          </div>
+                          <div className="h-9 w-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0 group-hover:bg-blue-600 group-hover:text-white transition">
+                            <Icon className="h-4 w-4" />
+                          </div>
+                        </div>
+
+                        <div className="mt-5 flex items-baseline gap-2">
+                          <span className="text-4xl sm:text-[2.6rem] font-black tracking-tight text-[#c84b00] leading-none">
+                            Q{item.price.toFixed(2)}
+                          </span>
+                          <span className="text-sm font-extrabold text-[#081b44]">
+                            por libra
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pl-3 mt-5 pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                            item.tagHighlight
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {item.tagHighlight && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                          {item.tag}
+                        </span>
+                        <a
+                          href="#calculadora"
+                          onClick={() => {
+                            setCalcRoute(item.id);
+                            setActiveHub(item.id);
+                          }}
+                          className="text-xs font-extrabold text-blue-600 hover:text-blue-800 inline-flex items-center gap-1 shrink-0"
+                        >
+                          Simular
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Terms & Conditions Bar */}
+              <div className="mt-6 rounded-2xl border border-blue-300/20 bg-white/[0.06] backdrop-blur-md px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                    <Info className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-black uppercase tracking-[0.16em] text-amber-300">
+                      Términos y Condiciones
+                    </p>
+                    <p className="text-sm sm:text-base font-bold text-white mt-0.5">
+                      Laredo terrestre: incluye envío por Cargo Expreso a partir de 5 lb.
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-blue-500/15 border border-blue-400/30 px-3 py-1.5 text-[11px] font-bold text-sky-200 shrink-0 self-start sm:self-center">
+                  <ShieldCheck className="h-3.5 w-3.5 text-sky-300" />
+                  Tarifas Todo Incluido
+                </span>
+              </div>
+            </div>
+          </motion.div>
         </div>
       </section>
 
@@ -976,7 +1175,7 @@ export function LandingHome() {
                           activeHub === id ? 'bg-blue-500 text-white shadow' : 'text-blue-200 hover:text-white'
                         }`}
                       >
-                        {hubs[id].name.split(',')[0]}
+                        {hubs[id].shortName}
                       </button>
                     ))}
                   </div>
@@ -1035,7 +1234,7 @@ export function LandingHome() {
               <div>
                 <div className="flex items-center justify-between mb-4">
                   <span className="rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-xs font-extrabold text-blue-700">
-                    🇲🇽 Ruta Tapachula
+                    🇲🇽 Ruta México · Tapachula
                   </span>
                   <Package className="h-5 w-5 text-blue-600" />
                 </div>
@@ -1132,7 +1331,7 @@ export function LandingHome() {
                 </div>
                 <h3 className="text-xl font-black text-slate-900">Pre-Alertas y Entrega GT</h3>
                 <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-                  Constancia PDF inmediata, respaldo de seguro y retiro gratis en nuestra sede central o envío por Q35 a los 22 departamentos.
+                  Constancia PDF inmediata, respaldo de seguro, retiro gratis en sede central o envío por Q35 (Cargo Expreso incluido en Laredo terrestre desde 5 lb).
                 </p>
               </div>
               <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-700">
@@ -1175,7 +1374,7 @@ export function LandingHome() {
                 num: '02',
                 icon: Globe,
                 title: 'Compra y pre-alerta',
-                desc: 'Usa tu dirección de Laredo, Greensboro o Tapachula al finalizar tu compra y sube tu tracking en tu portal.',
+                desc: 'Usa tu dirección de Laredo, Carolina del Norte (Greensboro) o México (Tapachula) al finalizar tu compra y sube tu tracking en tu portal.',
                 cta: 'Ingresar al portal',
                 to: '/login',
               },
@@ -1240,7 +1439,7 @@ export function LandingHome() {
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-600/10 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-blue-700">
                     <Calculator className="h-3.5 w-3.5" />
-                    Calculadora en Vivo
+                    Calculadora en Vivo · Tarifas Todo Incluido
                   </span>
                   <h2
                     className="mt-3 text-3xl sm:text-4xl font-black text-slate-900 tracking-tight"
@@ -1249,7 +1448,7 @@ export function LandingHome() {
                     Simula el costo de tu envío
                   </h2>
                   <p className="mt-1.5 text-sm text-slate-600">
-                    Calcula al instante con nuestras tarifas reales o usa el Cotizador IA con enlace directo.
+                    Calcula al instante con nuestras Tarifas Todo Incluido ({TARIFF_EFFECTIVE_DATE.toLowerCase()}) o usa el Cotizador IA con enlace directo.
                   </p>
                 </div>
 
@@ -1260,9 +1459,9 @@ export function LandingHome() {
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {[
-                      { id: 'laredo', title: 'Laredo, TX', sub: `Q${rates.laredo}/lb` },
-                      { id: 'greensboro', title: 'Greensboro, NC', sub: `Q${rates.greensboro}/lb` },
-                      { id: 'tapachula', title: 'Tapachula, MX', sub: `Q${rates.tapachula}/lb` },
+                      { id: 'laredo', title: 'Laredo', sub: `Q${rates.laredo.toFixed(2)}/lb` },
+                      { id: 'greensboro', title: 'Carolina del Norte', sub: `Q${rates.greensboro.toFixed(2)}/lb` },
+                      { id: 'tapachula', title: 'México', sub: `Q${rates.tapachula.toFixed(2)}/lb` },
                       { id: 'shein_sobre', title: 'Shein Sobre', sub: `Fijo Q${rates.sheinSobre}` },
                       { id: 'shein_bolsa', title: 'Shein Bolsa', sub: `Fijo Q${rates.sheinBolsa}` },
                       { id: 'shein_caja', title: 'Shein Caja', sub: `Fijo Q${rates.sheinCaja}` },
@@ -1311,10 +1510,31 @@ export function LandingHome() {
                     />
                     <div className="flex justify-between text-[11px] text-slate-400 mt-1">
                       <span>1 lb</span>
-                      <span>10 lbs</span>
+                      <span>5 lbs</span>
                       <span>20 lbs</span>
                       <span>40 lbs</span>
                     </div>
+                    {calcRoute === 'laredo' && (
+                      <div
+                        className={`mt-3 rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-2 ${
+                          calcResult.cargoExpresoIncluded
+                            ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                            : 'bg-amber-50 border border-amber-200 text-amber-800'
+                        }`}
+                      >
+                        {calcResult.cargoExpresoIncluded ? (
+                          <>
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                            <span>Laredo terrestre ≥ 5 lb: incluye envío por Cargo Expreso sin costo adicional.</span>
+                          </>
+                        ) : (
+                          <>
+                            <Info className="h-4 w-4 shrink-0 text-amber-600" />
+                            <span>Términos: Laredo terrestre incluye envío por Cargo Expreso a partir de 5 lb.</span>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1323,7 +1543,7 @@ export function LandingHome() {
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
                     {calcResult.isFixed ? '2.' : '3.'} Entrega en Guatemala
                   </label>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => setCalcDeptoDelivery('sede')}
@@ -1344,7 +1564,9 @@ export function LandingHome() {
                           : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      Envío Departamental · +Q35
+                      {calcResult.cargoExpresoIncluded
+                        ? 'Envío por Cargo Expreso · INCLUIDO (Q0)'
+                        : 'Envío Departamental · +Q35'}
                     </button>
                   </div>
                 </div>
@@ -1357,8 +1579,8 @@ export function LandingHome() {
                     <span className="text-[11px] font-bold uppercase tracking-widest text-sky-300">
                       Resumen Estimado
                     </span>
-                    <span className="rounded-full bg-blue-500/20 px-2.5 py-0.5 text-[10px] font-bold text-sky-300">
-                      GTQ
+                    <span className="rounded-full bg-amber-400/15 border border-amber-400/30 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+                      TODO INCLUIDO
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-1.5">{calcResult.label}</p>
@@ -1368,10 +1590,20 @@ export function LandingHome() {
                       <span>Flete internacional</span>
                       <span className="font-bold text-white">Q{calcResult.flete.toFixed(2)}</span>
                     </div>
-                    <div className="flex justify-between text-slate-300">
+                    <div className="flex justify-between text-slate-300 gap-2">
                       <span>Entrega en Guatemala</span>
-                      <span className="font-bold text-white">
-                        {calcResult.envioLocal === 0 ? 'Gratis (Q0.00)' : `Q${calcResult.envioLocal.toFixed(2)}`}
+                      <span
+                        className={`font-bold text-right ${
+                          calcDeptoDelivery === 'depto' && calcResult.cargoExpresoIncluded
+                            ? 'text-emerald-300'
+                            : 'text-white'
+                        }`}
+                      >
+                        {calcDeptoDelivery === 'depto' && calcResult.cargoExpresoIncluded
+                          ? 'Incluido · Cargo Expreso (Q0.00)'
+                          : calcResult.envioLocal === 0
+                          ? 'Gratis (Q0.00)'
+                          : `Q${calcResult.envioLocal.toFixed(2)}`}
                       </span>
                     </div>
                   </div>
@@ -1688,13 +1920,13 @@ export function LandingHome() {
 
             <div>
               <h4 className="text-xs font-extrabold uppercase tracking-wider text-sky-400 mb-3">
-                Bodegas Activas
+                Tarifas Todo Incluido
               </h4>
               <ul className="space-y-2 text-xs">
-                <li>🇺🇸 Laredo, TX — Q{rates.laredo}/lb</li>
-                <li>🇺🇸 Greensboro, NC — Q{rates.greensboro}/lb</li>
-                <li>🇲🇽 Tapachula, MX — Q{rates.tapachula}/lb</li>
-                <li>🇬🇹 Cobertura 22 departamentos</li>
+                <li>🇺🇸 Laredo, TX — Q{rates.laredo.toFixed(2)}/lb</li>
+                <li>🇺🇸 Carolina del Norte — Q{rates.greensboro.toFixed(2)}/lb</li>
+                <li>🇲🇽 México (Tapachula) — Q{rates.tapachula.toFixed(2)}/lb</li>
+                <li>🇬🇹 Cargo Expreso incluido Laredo ≥ 5 lb</li>
               </ul>
             </div>
 
