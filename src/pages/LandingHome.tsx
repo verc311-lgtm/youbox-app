@@ -224,9 +224,18 @@ export function LandingHome() {
         }
 
         if (sucursalesRes.data && sucursalesRes.data.length > 0) {
-          const activeBranches = (sucursalesRes.data as SucursalItem[]).filter(
-            (s) => !s.nombre.toLowerCase().includes('quich') && s.prefijo_casillero?.toUpperCase() !== 'YBQ'
-          );
+          const activeBranches = (sucursalesRes.data as SucursalItem[]).filter((s) => {
+            const lower = (s.nombre || '').toLowerCase();
+            const prefix = (s.prefijo_casillero || '').toUpperCase();
+            return (
+              !lower.includes('quich') &&
+              !lower.includes('mazat') &&
+              !lower.includes('suchitep') &&
+              prefix !== 'YBQ' &&
+              prefix !== 'YBM' &&
+              prefix !== 'YBS'
+            );
+          });
           if (activeBranches.length > 0) {
             setSucursales(activeBranches);
           }

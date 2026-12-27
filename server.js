@@ -280,6 +280,13 @@ function parsePriceValue(raw) {
   return Number.isFinite(val) && val > 0 ? val : 0;
 }
 
+function roundUpWholeLbs(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  // Avoid floating-point epsilon noise (e.g. 2.0000000000000004) jumping to next integer
+  return Math.max(1, Math.ceil(Math.round(n * 100) / 100));
+}
+
 function parseWeightToLbs(raw) {
   if (!raw) return null;
   const text = String(raw).toLowerCase();
@@ -298,9 +305,8 @@ function parseWeightToLbs(raw) {
     lbs = value / 453.592;
   }
 
-  // Add realistic shipping box/packaging allowance and enforce minimum billable weight of 1 lb
-  const withPackaging = lbs < 5 ? Math.max(1, lbs * 1.15) : lbs * 1.08;
-  const rounded = Math.max(1, Math.round(withPackaging * 10) / 10);
+  // Always round up to whole billable pounds (libras cuadradas: e.g. 0.3 -> 1, 1.3 -> 2, 2.2 -> 3)
+  const rounded = roundUpWholeLbs(lbs);
   return rounded > 0 && rounded < 500 ? rounded : null;
 }
 
@@ -1151,7 +1157,7 @@ async function startServer() {
             const normJson = extractJsonFromText(normData?.choices?.[0]?.message?.content);
             if (normJson?.cleanTitle) result.title = String(normJson.cleanTitle).trim();
             if (!result.estimatedWeightLbs && Number(normJson?.estimatedWeightLbs) > 0) {
-              result.estimatedWeightLbs = Math.round(Number(normJson.estimatedWeightLbs) * 10) / 10;
+              result.estimatedWeightLbs = roundUpWholeLbs(normJson.estimatedWeightLbs);
             }
             // If price still looks like an unconverted foreign currency (e.g. COP/CLP mislabeled as "$"),
             // reject the suspicious scraped price and let Layer 2B verify the real USD retail price via live web search.
@@ -1166,7 +1172,7 @@ async function startServer() {
       }
 
       if (hasVerifiedLiveProduct) {
-        if (!result.estimatedWeightLbs) result.estimatedWeightLbs = 1.5;
+        if (!result.estimatedWeightLbs) result.estimatedWeightLbs = 1;
       } else if (openaiKey) {
         // LAYER 2B: Page blocked or missing/invalid price -> OpenAI Responses API with High-Context Live Web Search
         let aiParsed = null;
@@ -1277,7 +1283,7 @@ Return ONLY valid JSON with no extra text:
             result.priceUsd = Math.round(Number(aiParsed.priceUsd) * 100) / 100;
           }
           if (!result.estimatedWeightLbs && Number(aiParsed.estimatedWeightLbs) > 0) {
-            result.estimatedWeightLbs = Math.round(Number(aiParsed.estimatedWeightLbs) * 10) / 10;
+            result.estimatedWeightLbs = roundUpWholeLbs(aiParsed.estimatedWeightLbs);
           }
           if (!result.imageUrl && typeof aiParsed.imageUrl === "string" && aiParsed.imageUrl.startsWith("http")) {
             result.imageUrl = aiParsed.imageUrl;
@@ -1288,13 +1294,11 @@ Return ONLY valid JSON with no extra text:
         }
       }
 
-      // Clean final fallbacks — always enforce minimum 1 lb billable weight
+      // Clean final fallbacks — always enforce whole rounded-up pounds (libras cuadradas, min 1 lb)
       if (!result.title) {
         result.title = productSlug || `Producto de ${storeInfo.store}`;
       }
-      if (!result.estimatedWeightLbs || result.estimatedWeightLbs < 1) {
-        result.estimatedWeightLbs = 1;
-      }
+      result.estimatedWeightLbs = roundUpWholeLbs(result.estimatedWeightLbs);
 
       // LAYER 3: Image fallback only when page & AI didn't provide an image
       if (!result.imageUrl && result.title) {
@@ -1429,7 +1433,7 @@ Return ONLY valid JSON:
           const rawWeight = Number(item?.estimatedWeightLbs);
           const estimatedWeightLbs =
             Number.isFinite(rawWeight) && rawWeight > 0 && rawWeight < 500
-              ? Math.max(1, Math.round(rawWeight * 10) / 10)
+              ? roundUpWholeLbs(rawWeight)
               : 1;
 
           return {

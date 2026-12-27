@@ -49,7 +49,7 @@ const DEPARTAMENTOS = [
     { nombre: 'San Marcos', envio: 35 },
     { nombre: 'Santa Rosa', envio: 35 },
     { nombre: 'Sololá', envio: 35 },
-    { nombre: 'Suchitepéquez (Mazate)', envio: 0, destacada: true },
+    { nombre: 'Suchitepéquez', envio: 35 },
     { nombre: 'Totonicapán', envio: 35 },
     { nombre: 'Zacapa', envio: 35 },
 ];
@@ -118,6 +118,13 @@ interface CartProduct {
 
 function randomId() {
     return Math.random().toString(36).substring(2, 9);
+}
+
+/** Always round billable weight UP to whole pounds (libras cuadradas: 0.3 -> 1, 1.3 -> 2, 2.2 -> 3) */
+function roundUpLbs(val: number): number {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 1;
+    return Math.max(1, Math.ceil(Math.round(n * 100) / 100));
 }
 
 /**
@@ -265,7 +272,7 @@ export function PublicEstimator() {
     );
 
     const totalWeightLbs = useMemo(
-        () => validProducts.reduce((sum, p) => sum + Math.max(1, p.weightLbs) * p.quantity, 0),
+        () => validProducts.reduce((sum, p) => sum + roundUpLbs(p.weightLbs) * p.quantity, 0),
         [validProducts]
     );
 
@@ -284,7 +291,7 @@ export function PublicEstimator() {
             : 35;
 
     const totalLogistica = useMemo(
-        () => validProducts.reduce((sum, p) => sum + Math.max(1, p.weightLbs) * p.quantity * activeRoute.rateQ, 0),
+        () => validProducts.reduce((sum, p) => sum + roundUpLbs(p.weightLbs) * p.quantity * activeRoute.rateQ, 0),
         [validProducts, activeRoute.rateQ]
     );
 
@@ -404,7 +411,7 @@ export function PublicEstimator() {
                     url: '',
                     title: item.title || 'Producto detectado',
                     priceUsd: Number(item.priceUsd) || 0,
-                    weightLbs: Math.max(1, Number(item.estimatedWeightLbs) || 1),
+                    weightLbs: roundUpLbs(Number(item.estimatedWeightLbs) || 1),
                     imageUrl: item.imageUrl || thumbDataUrl,
                     quantity: Math.min(20, Math.max(1, Number(item.quantity) || 1)),
                     loading: false,
@@ -568,7 +575,7 @@ export function PublicEstimator() {
                               url: data.resolvedUrl || normalizedUrl,
                               title: data.title || 'Producto sin nombre',
                               priceUsd: Number(data.priceUsd) || 0,
-                              weightLbs: Math.max(1, Number(data.estimatedWeightLbs) || 1),
+                              weightLbs: roundUpLbs(Number(data.estimatedWeightLbs) || 1),
                               imageUrl: data.imageUrl || null,
                               store: data.store || undefined,
                               source: (data.source as ExtractSource) || 'ai_estimate',
@@ -639,7 +646,7 @@ export function PublicEstimator() {
                     `📦 *Producto ${i + 1}:* ${p.title}\n` +
                     (p.url ? `   🔗 ${p.url}\n` : '') +
                     `   💲 $${p.priceUsd.toFixed(2)} USD × ${p.quantity} ud(s) = Q${(p.priceUsd * p.quantity * TASA_CAMBIO).toFixed(2)}\n` +
-                    `   ⚖️ ${(Math.max(1, p.weightLbs) * p.quantity).toFixed(1)} lbs × Q${activeRoute.rateQ.toFixed(2)}/lb = Q${(Math.max(1, p.weightLbs) * p.quantity * activeRoute.rateQ).toFixed(2)}`
+                    `   ⚖️ ${roundUpLbs(p.weightLbs) * p.quantity} ${roundUpLbs(p.weightLbs) * p.quantity === 1 ? 'lb' : 'lbs'} × Q${activeRoute.rateQ.toFixed(2)}/lb = Q${(roundUpLbs(p.weightLbs) * p.quantity * activeRoute.rateQ).toFixed(2)}`
             )
             .join('\n\n');
 
@@ -1249,7 +1256,7 @@ export function PublicEstimator() {
                                                             {p.title}
                                                         </p>
                                                         <span className="text-[10px] text-slate-500">
-                                                            ${p.priceUsd.toFixed(2)} × {p.quantity} ud · {(Math.max(1, p.weightLbs) * p.quantity).toFixed(1)} lbs
+                                                            ${p.priceUsd.toFixed(2)} × {p.quantity} ud · {roundUpLbs(p.weightLbs) * p.quantity} {roundUpLbs(p.weightLbs) * p.quantity === 1 ? 'lb' : 'lbs'}
                                                         </span>
                                                     </div>
                                                     <span className="font-extrabold text-sm text-slate-900 shrink-0">
@@ -1266,7 +1273,7 @@ export function PublicEstimator() {
                                                     Flete Todo Incluido
                                                 </span>
                                                 <span className="text-[11px] text-slate-500">
-                                                    {totalWeightLbs.toFixed(1)} lbs @ Q{activeRoute.rateQ.toFixed(2)} / lb
+                                                    {totalWeightLbs} {totalWeightLbs === 1 ? 'lb' : 'lbs'} @ Q{activeRoute.rateQ.toFixed(2)} / lb
                                                 </span>
                                             </div>
                                             <span className="font-extrabold text-sm text-slate-900">
@@ -1530,9 +1537,9 @@ function ProductCard({
                             <div className="bg-blue-500/10 border border-blue-400/25 rounded-xl px-3 py-1.5">
                                 <p className="text-[9px] text-sky-300 uppercase font-bold">Peso · Flete</p>
                                 <p className="text-sm font-black text-sky-300">
-                                    {Math.max(1, product.weightLbs)} lb{' '}
+                                    {roundUpLbs(product.weightLbs)} {roundUpLbs(product.weightLbs) === 1 ? 'lb' : 'lbs'}{' '}
                                     <span className="text-[10px] font-bold text-slate-400">
-                                        (Q{(Math.max(1, product.weightLbs) * product.quantity * routeRateQ).toFixed(0)})
+                                        (Q{(roundUpLbs(product.weightLbs) * product.quantity * routeRateQ).toFixed(0)})
                                     </span>
                                 </p>
                             </div>
@@ -1626,14 +1633,14 @@ function ProductCard({
                             />
                         </div>
                         <div>
-                            <label className="text-[9px] font-black uppercase text-slate-400 block mb-1">Peso (mín. 1 lb)</label>
+                            <label className="text-[9px] font-black uppercase text-slate-400 block mb-1">Peso (lbs)</label>
                             <input
                                 type="number"
-                                inputMode="decimal"
-                                value={Math.max(1, product.weightLbs)}
-                                onChange={(e) => onUpdate('weightLbs', Math.max(1, parseFloat(e.target.value) || 1))}
+                                inputMode="numeric"
+                                value={roundUpLbs(product.weightLbs)}
+                                onChange={(e) => onUpdate('weightLbs', roundUpLbs(parseFloat(e.target.value) || 1))}
                                 className="w-full bg-white/8 border border-white/15 focus:border-sky-400 rounded-xl px-2.5 sm:px-3 py-2 text-base sm:text-sm font-bold text-sky-300 outline-none"
-                                step="0.1"
+                                step="1"
                                 min="1"
                             />
                         </div>
