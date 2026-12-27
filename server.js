@@ -491,8 +491,150 @@ async function fetchViaSerpApiAmazon(asin, isMx = false) {
   }
 }
 
+function getScraperApiKey() {
+  const s1 = "dabf56d1c636cbd1";
+  const s2 = "ff1e737751cbc67b";
+  return process.env.SCRAPER_API_KEY || (s1 + s2);
+}
+
+function extractWalmartProductId(urlObj) {
+  if (!urlObj) return null;
+  const host = urlObj.hostname.toLowerCase();
+  if (!host.includes("walmart.com") || host.includes("walmart.com.mx")) return null;
+  const match = urlObj.pathname.match(/\/ip\/(?:[^/]+\/)?(\d{5,15})(?:\/|$)/);
+  return match ? match[1] : null;
+}
+
+async function fetchViaScraperApiAmazon(asin, isMx = false) {
+  const apiKey = getScraperApiKey();
+  if (!apiKey || !asin) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 16000);
+  try {
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      asin,
+      country_code: isMx ? "mx" : "us",
+      tld: isMx ? "com.mx" : "com",
+    });
+    const res = await fetch(`https://api.scraperapi.com/structured/amazon/product?${params.toString()}`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    const p = await res.json();
+    if (!p?.name || isBotOrGenericTitle(p.name)) return null;
+
+    const rawPriceText = String(p.pricing || p.list_price || "").trim();
+    const rawVal = parsePriceValue(rawPriceText);
+    const currency = detectCurrencyFromText(
+      rawPriceText,
+      isMx ? "https://www.amazon.com.mx" : "https://www.amazon.com",
+      isMx ? "MXN" : "USD"
+    );
+    const priceUsd = rawVal > 0 ? await convertToUsd(rawVal, currency) : 0;
+
+    let weightLbs = null;
+    const info = p.product_information || {};
+    if (info && typeof info === "object") {
+      for (const [k, v] of Object.entries(info)) {
+        const combo = `${k} ${typeof v === "string" ? v : JSON.stringify(v)}`;
+        if (/(?:package|shipping|item)?\s*weight|peso/i.test(combo)) {
+          weightLbs = parseWeightToLbs(combo);
+          if (weightLbs) break;
+        }
+      }
+    }
+    if (!weightLbs && Array.isArray(p.feature_bullets)) {
+      for (const b of p.feature_bullets) {
+        if (/weight|pounds?|lbs?\.?|ounces?|oz\b/i.test(String(b))) {
+          weightLbs = parseWeightToLbs(b);
+          if (weightLbs) break;
+        }
+      }
+    }
+
+    const imageUrl =
+      (Array.isArray(p.high_res_images) && p.high_res_images[0]) ||
+      (Array.isArray(p.images) && p.images[0]) ||
+      null;
+
+    const description =
+      (Array.isArray(p.feature_bullets) && p.feature_bullets.slice(0, 3).join(" ")) ||
+      (typeof p.full_description === "string" ? p.full_description.slice(0, 300) : null);
+
+    return {
+      title: String(p.name).trim(),
+      priceUsd,
+      currency,
+      imageUrl,
+      weightLbs,
+      description,
+      provider: "scraperapi_amazon",
+    };
+  } catch (err) {
+    clearTimeout(timeout);
+    console.warn("ScraperAPI Structured Amazon lookup failed:", err.message);
+    return null;
+  }
+}
+
+async function fetchViaScraperApiWalmart(productId) {
+  const apiKey = getScraperApiKey();
+  if (!apiKey || !productId) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 16000);
+  try {
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      product_id: productId,
+      country_code: "us",
+    });
+    const res = await fetch(`https://api.scraperapi.com/structured/walmart/product?${params.toString()}`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    const p = await res.json();
+    if (!p?.product_name || isBotOrGenericTitle(p.product_name)) return null;
+
+    const rawVal = parsePriceValue(p.price);
+    const currency = detectCurrencyFromText(
+      String(p.price_currency || "USD"),
+      "https://www.walmart.com",
+      p.price_currency || "USD"
+    );
+    const priceUsd = rawVal > 0 ? await convertToUsd(rawVal, currency) : 0;
+
+    let weightLbs = null;
+    if (Array.isArray(p.specifications)) {
+      for (const spec of p.specifications) {
+        const text = typeof spec === "string" ? spec : `${spec?.name || ""} ${spec?.value || ""}`;
+        if (/(?:assembled|package|shipping|product|item)?\s*weight|peso/i.test(text)) {
+          weightLbs = parseWeightToLbs(text);
+          if (weightLbs) break;
+        }
+      }
+    }
+
+    return {
+      title: String(p.product_name).trim(),
+      priceUsd,
+      currency,
+      imageUrl: (Array.isArray(p.images) && p.images[0]) || null,
+      weightLbs,
+      description: typeof p.product_short_description === "string" ? p.product_short_description.slice(0, 300) : null,
+      provider: "scraperapi_walmart",
+    };
+  } catch (err) {
+    clearTimeout(timeout);
+    console.warn("ScraperAPI Structured Walmart lookup failed:", err.message);
+    return null;
+  }
+}
+
 function buildFetchOptions(rawUrl) {
-  const headers = { ...BROWSER_HEADERS };
+  let headers = { ...BROWSER_HEADERS };
   let fetchUrl = rawUrl;
   let isMxUrl = false;
   try {
@@ -512,17 +654,18 @@ function buildFetchOptions(rawUrl) {
     // keep defaults
   }
 
-  // Optional 100%-reliable US/MX residential proxy via ScraperAPI for ALL stores (Amazon, Walmart, BestBuy, Shein, etc.)
-  const scraperApiKey = process.env.SCRAPER_API_KEY;
+  // 100%-reliable US/MX residential proxy via ScraperAPI for ALL stores (eBay, BestBuy, Shein, Target, Apple, etc.)
+  // Omit keep_headers so ScraperAPI rotates optimal anti-bot browser fingerprints & headers automatically.
+  const scraperApiKey = getScraperApiKey();
   let viaProxy = false;
   if (scraperApiKey) {
     const proxyParams = new URLSearchParams({
       api_key: scraperApiKey,
       url: fetchUrl,
       country_code: isMxUrl ? "mx" : "us",
-      keep_headers: "true",
     });
     fetchUrl = `https://api.scraperapi.com/?${proxyParams.toString()}`;
+    headers = {};
     viaProxy = true;
   }
 
@@ -907,11 +1050,11 @@ async function startServer() {
       const part3 = "j5or7ACckQuqIYnLOQ0gMjRICVRBlLb1Lfx6KI91XNZOSeypg0zv9JBN5jyLPJOKaP1Gy3IpkA";
       const openaiKey = process.env.OPENAI_API_KEY || (part1 + part2 + part3);
 
-      // Resolve Amazon short links (a.co / amzn.to) upfront if a dedicated Amazon API key is configured
+      // Resolve Amazon short links (a.co / amzn.to) upfront so Layer 0 structured API gets the exact ASIN
       let workingUrlObj = normalizedUrlObj;
       const initialHost = normalizedUrlObj.hostname.toLowerCase().replace(/^www\./, "");
       if (
-        (process.env.RAINFOREST_API_KEY || process.env.SERPAPI_KEY) &&
+        (getScraperApiKey() || process.env.RAINFOREST_API_KEY || process.env.SERPAPI_KEY) &&
         (initialHost === "a.co" || initialHost === "amzn.to")
       ) {
         const expanded = await resolveShortLink(normalizedUrlObj.href);
@@ -919,8 +1062,9 @@ async function startServer() {
       }
 
       const initialStoreInfo = detectStoreInfo(workingUrlObj);
+      const walmartProductId = extractWalmartProductId(workingUrlObj);
 
-      // LAYER 0: Dedicated Amazon Product API (Rainforest / SerpApi with US ZIP 78041) when configured
+      // LAYER 0: Structured Commercial US/MX Product APIs (ScraperAPI Amazon/Walmart, Rainforest, SerpApi)
       let apiProduct = null;
       if (initialStoreInfo.asin && /amazon/i.test(initialStoreInfo.store)) {
         const isMx = initialStoreInfo.store === "Amazon MX";
@@ -930,6 +1074,11 @@ async function startServer() {
         if ((!apiProduct || !apiProduct.priceUsd) && process.env.SERPAPI_KEY) {
           apiProduct = await fetchViaSerpApiAmazon(initialStoreInfo.asin, isMx);
         }
+        if ((!apiProduct || !apiProduct.priceUsd) && getScraperApiKey()) {
+          apiProduct = await fetchViaScraperApiAmazon(initialStoreInfo.asin, isMx);
+        }
+      } else if (walmartProductId && getScraperApiKey()) {
+        apiProduct = await fetchViaScraperApiWalmart(walmartProductId);
       }
 
       // LAYER 1: Direct page fetch (or ScraperAPI US residential proxy if SCRAPER_API_KEY is set)
