@@ -256,7 +256,7 @@ export function PublicEstimator() {
     // Abort any pending requests if user navigates away
     useEffect(() => {
         return () => {
-            Object.values(activeControllersRef.current).forEach((c) => c.abort());
+            (Object.values(activeControllersRef.current) as AbortController[]).forEach((c) => c.abort());
             activeControllersRef.current = {};
         };
     }, []);
@@ -948,7 +948,7 @@ export function PublicEstimator() {
                                         multiple
                                         className="sr-only"
                                         onChange={(e) => {
-                                            const files = Array.from(e.target.files || []);
+                                            const files: File[] = Array.from(e.target.files || []);
                                             if (files.length > 0) {
                                                 void handleScreenshotBlobs(files);
                                             }
@@ -965,7 +965,7 @@ export function PublicEstimator() {
                                         onDrop={(e) => {
                                             e.preventDefault();
                                             setIsDraggingImg(false);
-                                            const files = Array.from(e.dataTransfer.files || []);
+                                            const files: File[] = Array.from(e.dataTransfer.files || []);
                                             if (files.length > 0) {
                                                 void handleScreenshotBlobs(files);
                                             }
