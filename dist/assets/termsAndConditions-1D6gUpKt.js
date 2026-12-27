@@ -12,7 +12,7 @@ ACEPTO LAS CONDICIONES OPERATIVAS Y DE COBERTURA DE YOUBOXGT.`}],a=[{num:"1",tit
 Declaro que la información proporcionada para identificar el paquete es correcta, completa y corresponde a la mercancía enviada. Autorizo a YOUBOXGT a registrar estos datos para gestionar el servicio.`},{num:"2",title:"TARIFAS TODO INCLUIDO Y ENVÍOS EN GUATEMALA",category:"tarifas",text:`Tarifas Todo Incluido vigentes a partir del 1 de enero de 2027:
 • Laredo (Vía Terrestre USA): Q70.00 por libra.
 • Carolina del Norte (Greensboro, NC): Q59.00 por libra.
-• México (Tapachula, Chiapas): Q35.00 por libra (y tarifas fijas por empaque para pedidos de Shein México).
+• México (Tapachula, Chiapas): Q35.00 por libra (y tarifa fija única de Q35.00 por bolsa para pedidos de Shein México).
 
 Condiciones de entrega local en Guatemala:
 • Retiro sin costo adicional (Q0.00) en nuestra Sede Central en Quetzaltenango (13 Avenida 4-60 Zona 3, Local 106, Plaza Monterrey).

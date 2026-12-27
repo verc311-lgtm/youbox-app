@@ -79,9 +79,7 @@ const DEFAULT_RATES = {
   laredo: 70,
   greensboro: 59,
   tapachula: 35,
-  sheinSobre: 20,
   sheinBolsa: 35,
-  sheinCaja: 100,
 };
 
 const TARIFF_EFFECTIVE_DATE = 'A partir del 1 de enero de 2027';
@@ -107,7 +105,7 @@ const FAQS = [
   },
   {
     q: '¿Cómo funcionan las tarifas de Shein desde México?',
-    a: 'Envías tus pedidos de Shein México a nuestra bodega en Tapachula, Chiapas. Ofrecemos tarifas fijas por empaque (Sobre, Bolsa o Caja) y tarifa todo incluido de Q35.00 por libra para pedidos más grandes.',
+    a: 'Envías tus pedidos de Shein México a nuestra bodega en Tapachula, Chiapas. Manejamos un precio fijo único de Q35.00 por bolsa (y tarifa todo incluido de Q35.00 por libra para compras desde México).',
   },
   {
     q: '¿Cómo y cuándo hago una pre-alerta?',
@@ -119,12 +117,12 @@ const FAQS = [
   },
   {
     q: '¿Pueden comprar por mí si no tengo tarjeta internacional?',
-    a: 'Sí. Entra a nuestro Cotizador Inteligente (IA), pega el enlace del producto y activa la modalidad "Lo compramos por ti" para recibir el monto exacto en quetzales.',
+    a: 'Sí. Entra a nuestro Cotizador Inteligente (IA), pega el enlace o sube una captura del producto para ver el total exacto a pagar en quetzales y enviarnos tu pedido por WhatsApp.',
   },
 ];
 
 type RouteId = 'laredo' | 'greensboro' | 'tapachula';
-type CalcRoute = 'laredo' | 'greensboro' | 'tapachula' | 'shein_sobre' | 'shein_bolsa' | 'shein_caja';
+type CalcRoute = 'laredo' | 'greensboro' | 'tapachula' | 'shein_bolsa';
 
 function formatPhoneDisplay(raw: string) {
   const digits = raw.replace(/\D/g, '');
@@ -209,18 +207,8 @@ export function LandingHome() {
 
         if (tarifasRes.data && tarifasRes.data.length > 0) {
           // Mantenemos las tarifas Todo Incluido 2027 (Laredo Q70, Carolina del Norte Q59, México Q35)
-          // en el tarifario público del Home y sincronizamos las tarifas fijas de Shein desde Supabase.
-          const nextRates = { ...DEFAULT_RATES };
-          for (const t of tarifasRes.data as unknown as TarifaItem[]) {
-            const serviceName = (t.nombre_servicio || '').toLowerCase();
-            const val = Number(t.tarifa_q);
-            if (!val) continue;
-
-            if (serviceName.includes('shein') && serviceName.includes('sobre')) nextRates.sheinSobre = val;
-            else if (serviceName.includes('shein') && serviceName.includes('bolsa')) nextRates.sheinBolsa = val;
-            else if (serviceName.includes('shein') && serviceName.includes('caja')) nextRates.sheinCaja = val;
-          }
-          setRates(nextRates);
+          // y el precio fijo único de Shein (Q35 por bolsa).
+          setRates(DEFAULT_RATES);
         }
 
         if (sucursalesRes.data && sucursalesRes.data.length > 0) {
@@ -293,7 +281,7 @@ export function LandingHome() {
         rateNum: rates.tapachula,
         address: 'Calle El Carmen Mz 6 Casa 4 + YBG-TU-ID',
         city: 'Tapachula, Chiapas CP 30799',
-        highlight: `Tarifa todo incluido desde México. También tarifas fijas Shein (Sobre Q${rates.sheinSobre} · Bolsa Q${rates.sheinBolsa} · Caja Q${rates.sheinCaja}).`,
+        highlight: `Tarifa todo incluido desde México. En pedidos de Shein: precio fijo único de Q${rates.sheinBolsa.toFixed(2)} por bolsa.`,
         badge: 'Especial Shein',
         icon: Package,
       },
@@ -307,7 +295,7 @@ export function LandingHome() {
   }, [heroRoute, heroWeight, hubs]);
 
   const calcResult = useMemo(() => {
-    const isFixed = calcRoute.startsWith('shein_');
+    const isFixed = calcRoute === 'shein_bolsa';
     const cargoExpresoIncluded = calcRoute === 'laredo' && calcWeight >= LAREDO_CARGO_EXPRESO_MIN_LBS;
     let flete = 0;
     let label = '';
@@ -320,15 +308,9 @@ export function LandingHome() {
     } else if (calcRoute === 'tapachula') {
       flete = calcWeight * rates.tapachula;
       label = `México (Tapachula · Todo Incluido) · ${calcWeight} lb × Q${rates.tapachula.toFixed(2)}`;
-    } else if (calcRoute === 'shein_sobre') {
-      flete = rates.sheinSobre;
-      label = 'Shein México · Tarifa fija Sobre';
-    } else if (calcRoute === 'shein_bolsa') {
-      flete = rates.sheinBolsa;
-      label = 'Shein México · Tarifa fija Bolsa';
     } else {
-      flete = rates.sheinCaja;
-      label = 'Shein México · Tarifa fija Caja';
+      flete = rates.sheinBolsa;
+      label = `Shein México · Precio fijo por bolsa (Q${rates.sheinBolsa.toFixed(2)})`;
     }
     const envioLocal = calcDeptoDelivery === 'depto' ? (cargoExpresoIncluded ? 0 : 35) : 0;
     return {
@@ -1251,28 +1233,35 @@ export function LandingHome() {
                   </span>
                   <Package className="h-5 w-5 text-blue-600" />
                 </div>
-                <h3 className="text-2xl font-black text-slate-900">Tarifas Fijas Shein</h3>
+                <h3 className="text-2xl font-black text-slate-900">Tarifa Fija Shein</h3>
                 <p className="text-sm text-slate-600 mt-1.5">
-                  Compra en Shein México y paga una tarifa fija según el empaque, sin cálculos complicados.
+                  Compra en Shein México con un solo precio fijo por bolsa, sin cálculos complicados.
                 </p>
 
-                <div className="mt-6 space-y-2.5">
-                  {[
-                    { name: 'Shein Sobre', desc: 'Prendas ligeras y accesorios', price: rates.sheinSobre },
-                    { name: 'Shein Bolsa', desc: 'Pedidos medianos estándar', price: rates.sheinBolsa },
-                    { name: 'Shein Caja', desc: 'Calzado o compras grandes', price: rates.sheinCaja },
-                  ].map((tier) => (
-                    <div
-                      key={tier.name}
-                      className="flex items-center justify-between rounded-2xl bg-slate-50 border border-slate-200/80 px-4 py-3 hover:border-blue-300 hover:bg-blue-50/40 transition"
-                    >
-                      <div>
-                        <p className="text-sm font-extrabold text-slate-900">{tier.name}</p>
-                        <p className="text-[11px] text-slate-500">{tier.desc}</p>
-                      </div>
-                      <span className="text-xl font-black text-blue-600">Q{tier.price}</span>
+                <div className="mt-6 rounded-2xl bg-gradient-to-br from-blue-50 via-white to-sky-50 border border-blue-200/90 p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="inline-block rounded-full bg-blue-600 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                        Precio Único
+                      </span>
+                      <p className="text-lg font-black text-slate-900 mt-2">Shein por Bolsa</p>
+                      <p className="text-xs text-slate-500 mt-0.5">Tarifa fija única desde Tapachula, MX</p>
                     </div>
-                  ))}
+                    <div className="text-right shrink-0">
+                      <span className="text-4xl font-black tracking-tight text-blue-600">Q{rates.sheinBolsa}</span>
+                      <span className="block text-[11px] font-bold text-slate-500">por bolsa</span>
+                    </div>
+                  </div>
+                  <div className="mt-4 pt-3.5 border-t border-blue-100 space-y-1.5 text-xs font-semibold text-slate-600">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span>Un solo precio fijo sin escalas ni cálculos extra</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span>Recepción directa en nuestra bodega de México</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </motion.div>
@@ -1470,14 +1459,12 @@ export function LandingHome() {
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
                     1. Ruta o tarifa Shein
                   </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
                     {[
                       { id: 'laredo', title: 'Laredo', sub: `Q${rates.laredo.toFixed(2)}/lb` },
                       { id: 'greensboro', title: 'Carolina del Norte', sub: `Q${rates.greensboro.toFixed(2)}/lb` },
                       { id: 'tapachula', title: 'México', sub: `Q${rates.tapachula.toFixed(2)}/lb` },
-                      { id: 'shein_sobre', title: 'Shein Sobre', sub: `Fijo Q${rates.sheinSobre}` },
-                      { id: 'shein_bolsa', title: 'Shein Bolsa', sub: `Fijo Q${rates.sheinBolsa}` },
-                      { id: 'shein_caja', title: 'Shein Caja', sub: `Fijo Q${rates.sheinCaja}` },
+                      { id: 'shein_bolsa', title: 'Shein Bolsa', sub: `Fijo Q${rates.sheinBolsa.toFixed(2)}` },
                     ].map((opt) => {
                       const active = calcRoute === opt.id;
                       return (

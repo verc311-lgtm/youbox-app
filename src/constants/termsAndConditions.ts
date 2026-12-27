@@ -67,7 +67,7 @@ export const SYSTEM_TERMS_SECTIONS: TermsClause[] = [
     num: '2',
     title: 'TARIFAS TODO INCLUIDO Y ENVÍOS EN GUATEMALA',
     category: 'tarifas',
-    text: 'Tarifas Todo Incluido vigentes a partir del 1 de enero de 2027:\n• Laredo (Vía Terrestre USA): Q70.00 por libra.\n• Carolina del Norte (Greensboro, NC): Q59.00 por libra.\n• México (Tapachula, Chiapas): Q35.00 por libra (y tarifas fijas por empaque para pedidos de Shein México).\n\nCondiciones de entrega local en Guatemala:\n• Retiro sin costo adicional (Q0.00) en nuestra Sede Central en Quetzaltenango (13 Avenida 4-60 Zona 3, Local 106, Plaza Monterrey).\n• Envío departamental a los 22 departamentos de Guatemala por Q35.00.\n• Laredo terrestre: incluye envío por Cargo Expreso a partir de 5 lb.',
+    text: 'Tarifas Todo Incluido vigentes a partir del 1 de enero de 2027:\n• Laredo (Vía Terrestre USA): Q70.00 por libra.\n• Carolina del Norte (Greensboro, NC): Q59.00 por libra.\n• México (Tapachula, Chiapas): Q35.00 por libra (y tarifa fija única de Q35.00 por bolsa para pedidos de Shein México).\n\nCondiciones de entrega local en Guatemala:\n• Retiro sin costo adicional (Q0.00) en nuestra Sede Central en Quetzaltenango (13 Avenida 4-60 Zona 3, Local 106, Plaza Monterrey).\n• Envío departamental a los 22 departamentos de Guatemala por Q35.00.\n• Laredo terrestre: incluye envío por Cargo Expreso a partir de 5 lb.',
   },
   {
     num: '3',
