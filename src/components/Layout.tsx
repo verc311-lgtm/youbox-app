@@ -12,7 +12,7 @@ export function Layout() {
       <Sidebar isOpen={isMobileMenuOpen} setIsOpen={setIsMobileMenuOpen} />
 
       <div className="flex flex-1 flex-col overflow-hidden relative">
-        <header className="flex z-30 h-16 shrink-0 items-center justify-between border-b border-slate-200/60 bg-white/70 backdrop-blur-xl px-4 sm:px-6 sticky top-0">
+        <header className="flex z-30 h-16 shrink-0 items-center justify-between border-b border-slate-200/60 bg-white/95 md:bg-white/70 md:backdrop-blur-xl px-4 sm:px-6 sticky top-0">
           <div className="flex flex-1 items-center gap-x-4">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
@@ -37,8 +37,8 @@ export function Layout() {
           </div>
         </header>
 
-        {/* Decorative background blur blobs for the main content area */}
-        <div className="absolute top-0 left-0 w-full h-full overflow-hidden -z-10 pointer-events-none">
+        {/* Decorative background blur blobs for the main content area (desktop only) */}
+        <div className="hidden md:block absolute top-0 left-0 w-full h-full overflow-hidden -z-10 pointer-events-none">
           <div className="absolute -top-[20%] -right-[10%] w-[50%] h-[50%] rounded-full bg-blue-400/5 blur-[120px]" />
           <div className="absolute top-[60%] -left-[10%] w-[40%] h-[40%] rounded-full bg-indigo-400/5 blur-[120px]" />
         </div>

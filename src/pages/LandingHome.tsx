@@ -548,9 +548,9 @@ export function LandingHome() {
               backgroundSize: '32px 32px',
             }}
           />
-          <div className="absolute -top-40 left-1/4 h-[520px] w-[520px] rounded-full bg-blue-600/25 blur-[140px]" />
-          <div className="absolute top-20 -right-28 h-[460px] w-[460px] rounded-full bg-cyan-500/20 blur-[130px]" />
-          <div className="absolute -bottom-36 -left-24 h-[440px] w-[440px] rounded-full bg-indigo-600/20 blur-[140px]" />
+          <div className="hidden md:block absolute -top-40 left-1/4 h-[520px] w-[520px] rounded-full bg-blue-600/25 blur-[140px]" />
+          <div className="hidden md:block absolute top-20 -right-28 h-[460px] w-[460px] rounded-full bg-cyan-500/20 blur-[130px]" />
+          <div className="hidden md:block absolute -bottom-36 -left-24 h-[440px] w-[440px] rounded-full bg-indigo-600/20 blur-[140px]" />
         </div>
 
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

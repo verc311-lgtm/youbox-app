@@ -509,7 +509,7 @@ async function fetchViaScraperApiAmazon(asin, isMx = false) {
   const apiKey = getScraperApiKey();
   if (!apiKey || !asin) return null;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 16000);
+  const timeout = setTimeout(() => controller.abort(), 11000);
   try {
     const params = new URLSearchParams({
       api_key: apiKey,
@@ -583,7 +583,7 @@ async function fetchViaScraperApiWalmart(productId) {
   const apiKey = getScraperApiKey();
   if (!apiKey || !productId) return null;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 16000);
+  const timeout = setTimeout(() => controller.abort(), 11000);
   try {
     const params = new URLSearchParams({
       api_key: apiKey,
@@ -675,7 +675,7 @@ function buildFetchOptions(rawUrl) {
 async function scrapeProductPage(initialUrl, isRetry = false) {
   const { fetchUrl, headers, viaProxy } = buildFetchOptions(initialUrl);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), viaProxy ? 16000 : 8500);
+  const timeout = setTimeout(() => controller.abort(), viaProxy ? 11000 : 7500);
   try {
     const res = await fetch(fetchUrl, {
       redirect: "follow",
@@ -1124,6 +1124,7 @@ async function startServer() {
         try {
           const normRes = await fetch("https://api.openai.com/v1/chat/completions", {
             method: "POST",
+            signal: AbortSignal.timeout(6500),
             headers: {
               "Content-Type": "application/json",
               Authorization: `Bearer ${openaiKey}`,
@@ -1192,6 +1193,7 @@ Return ONLY valid JSON with no extra text:
 
           const respApi = await fetch("https://api.openai.com/v1/responses", {
             method: "POST",
+            signal: AbortSignal.timeout(11000),
             headers: {
               "Content-Type": "application/json",
               Authorization: `Bearer ${openaiKey}`,
@@ -1225,6 +1227,7 @@ Return ONLY valid JSON with no extra text:
           try {
             const fallbackRes = await fetch("https://api.openai.com/v1/chat/completions", {
               method: "POST",
+              signal: AbortSignal.timeout(6500),
               headers: {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${openaiKey}`,
@@ -1323,6 +1326,7 @@ Return ONLY valid JSON with no extra text:
 
       const visionRes = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
+        signal: AbortSignal.timeout(18000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${openaiKey}`,
