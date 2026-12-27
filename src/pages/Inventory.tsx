@@ -12,6 +12,7 @@ import { es } from 'date-fns/locale';
 import { LabelPrinterModal } from '../components/LabelPrinterModal';
 import { EditPackageModal } from '../components/EditPackageModal';
 import { InventoryFilters, FilterState } from '../components/InventoryFilters';
+import { invalidatePrealertasCache } from './PreAlertsAdmin';
 
 interface Paquete {
   id: string;
@@ -179,6 +180,38 @@ export function Inventory() {
 
   // ── Delete mutation with optimistic update ─────────────────────────────────
   const deleteMutation = useDeletePaquete();
+
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+
+  const handleQuickStatusChange = async (paquete: Paquete, nuevoEstado: string) => {
+    if (!nuevoEstado || nuevoEstado === paquete.estado) return;
+    setUpdatingStatusId(paquete.id);
+    try {
+      const { error } = await supabase
+        .from('paquetes')
+        .update({ estado: nuevoEstado })
+        .eq('id', paquete.id);
+      if (error) throw error;
+
+      // Registrar en historial de estados
+      await supabase.from('historial_estados').insert({
+        paquete_id: paquete.id,
+        estado_anterior: paquete.estado,
+        estado_nuevo: nuevoEstado,
+        usuario_id: user?.id === 'admin-001' ? null : user?.id,
+        notas: `Estado actualizado desde Inventario (${ESTADOS[nuevoEstado]?.label || nuevoEstado})`,
+      });
+
+      invalidatePrealertasCache();
+      toast.success(`Tracking ${paquete.tracking} cambiado a ${ESTADOS[nuevoEstado]?.label || nuevoEstado}`);
+      await refetchPaquetes();
+    } catch (e: any) {
+      console.error('Error updating package status:', e);
+      toast.error('Error al cambiar el estado: ' + (e.message || ''));
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
 
   const handleDeletePackage = async (paqueteId: string, tracking: string) => {
     if (!window.confirm(`¿Estás completamente seguro de que deseas ELIMINAR el paquete con tracking: ${tracking}? Esta acción no se puede deshacer.`)) {
@@ -506,11 +539,31 @@ export function Inventory() {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-4 text-sm">
-                        <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ring-1 ring-inset shadow-sm ${ESTADOS[p.estado]?.color || 'bg-slate-50 text-slate-600 ring-slate-500/10'}`}>
-                          <div className={`h-1.5 w-1.5 rounded-full bg-current opacity-70`} />
-                          {ESTADOS[p.estado]?.label || p.estado}
-                        </span>
-
+                        {isAdmin ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <select
+                              aria-label={`Cambiar estado de ${p.tracking}`}
+                              value={p.estado}
+                              disabled={updatingStatusId === p.id}
+                              onChange={(e) => handleQuickStatusChange(p, e.target.value)}
+                              className={`rounded-lg px-2.5 py-1 text-xs font-bold ring-1 ring-inset shadow-sm cursor-pointer outline-none focus:ring-2 focus:ring-blue-500 transition-all disabled:opacity-60 ${ESTADOS[p.estado]?.color || 'bg-slate-50 text-slate-600 ring-slate-500/10'}`}
+                            >
+                              {Object.entries(ESTADOS).map(([key, meta]) => (
+                                <option key={key} value={key} className="bg-white text-slate-800 font-semibold">
+                                  {meta.label}
+                                </option>
+                              ))}
+                            </select>
+                            {updatingStatusId === p.id && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                            )}
+                          </div>
+                        ) : (
+                          <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ring-1 ring-inset shadow-sm ${ESTADOS[p.estado]?.color || 'bg-slate-50 text-slate-600 ring-slate-500/10'}`}>
+                            <div className={`h-1.5 w-1.5 rounded-full bg-current opacity-70`} />
+                            {ESTADOS[p.estado]?.label || p.estado}
+                          </span>
+                        )}
                       </td>
                       {isAdmin && (
                         <td className="relative whitespace-nowrap py-4 pl-3 pr-4 text-right text-sm font-medium sm:pr-6">

@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { ConsolidationsList } from '../components/ConsolidationsList';
 import { sendEmail } from '../utils/sendEmail';
 import { calculateConsolidationEstimate, Tarifa } from '../utils/pricingUtils';
+import { invalidatePrealertasCache } from './PreAlertsAdmin';
 
 interface Bodega { id: string; nombre: string; }
 interface Zona { id: string; nombre: string; }
@@ -253,6 +254,7 @@ export function Consolidation() {
           .update({ estado: 'consolidado' })
           .eq('id', pid);
       }
+      invalidatePrealertasCache();
 
       // 4. Send Email Notifications to Clients
       // Group selected packages by Client

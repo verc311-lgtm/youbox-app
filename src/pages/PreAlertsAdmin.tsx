@@ -2,10 +2,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
-import { Shield, Search, FileText, CheckCircle2, Clock, XCircle, DollarSign, HandCoins, PlusCircle, Loader2, Upload, Pencil, Download, Calendar, AlertCircle, ShieldCheck, Copy, Check, User, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Package, RotateCcw, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X } from 'lucide-react';
+import { Shield, Search, FileText, CheckCircle2, Clock, XCircle, DollarSign, HandCoins, PlusCircle, Loader2, Upload, Pencil, Download, Calendar, AlertCircle, ShieldCheck, Copy, Check, User, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Package, RotateCcw, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Truck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
+import { SYSTEM_STATUS_META, getStatusLabel, isPackageSystemStatus } from '../constants/packageStatuses';
 
 type SortOption =
     | 'fecha_desc'
@@ -23,7 +24,19 @@ type SortOption =
     | 'tracking_desc'
     | 'bodega_asc';
 
-type EstadoFilter = 'todos' | 'pendiente' | 'recibido' | 'procesada' | 'rechazada';
+type EstadoFilter =
+    | 'todos'
+    | 'pendiente'
+    | 'recibido'
+    | 'en_bodega'
+    | 'procesada'
+    | 'listo_consolidar'
+    | 'consolidado'
+    | 'en_transito'
+    | 'entregado'
+    | 'devuelto'
+    | 'perdido'
+    | 'rechazada';
 type SeguroFilter = 'todos' | 'con_seguro' | 'por_cobrar' | 'pagado' | 'sin_seguro';
 type DateFilter = 'todas' | 'hoy' | '7d' | '30d' | 'mes' | 'custom';
 
@@ -35,6 +48,10 @@ let prealertasCache: {
     paquetesMap: Map<string, { peso_lbs: number; estado: string }>;
     userKey: string;
 } | null = null;
+
+export function invalidatePrealertasCache() {
+    prealertasCache = null;
+}
 
 export function PreAlertsAdmin() {
     const { user } = useAuth();
@@ -251,10 +268,10 @@ export function PreAlertsAdmin() {
                 if (insError) throw insError;
             }
 
-            // 2. Actualizar estado de prealerta a 'procesada' en la base de datos
+            // 2. Actualizar estado de prealerta al estado real del paquete en el sistema
             const { error: preError } = await supabase
                 .from('prealertas')
-                .update({ estado: 'procesada' })
+                .update({ estado: finalPkgEstado })
                 .eq('id', p.id);
             if (preError) throw preError;
 
@@ -268,7 +285,7 @@ export function PreAlertsAdmin() {
                 return next;
             });
             setPrealertas(prev => {
-                const updated = prev.map(item => item.id === p.id ? { ...item, estado: 'procesada' } : item);
+                const updated = prev.map(item => item.id === p.id ? { ...item, estado: finalPkgEstado } : item);
                 if (prealertasCache && prealertasCache.userKey === userKey) {
                     prealertasCache.prealertas = updated;
                 }
@@ -406,7 +423,7 @@ export function PreAlertsAdmin() {
                     'Estado Pago Seguro': estadoPago,
                     'Método Pago Seguro': pago?.metodo_pago || 'N/A',
                     'Referencia Pago': pago?.referencia || (p.con_seguro && !pago ? 'Debe Seguro' : 'N/A'),
-                    'Estado Operativo': p.estado
+                    'Estado Operativo': getStatusLabel(p.estado)
                 };
             });
 
@@ -574,12 +591,23 @@ export function PreAlertsAdmin() {
 
             if (updError) throw updError;
 
+            // Si el estado destino es un estado del sistema de paquetes y el paquete ya existe en inventario, sincronizarlo también
+            if (isPackageSystemStatus(estadoDestino) && prealerta.tracking?.trim()) {
+                const cleanTracking = prealerta.tracking.trim().toUpperCase();
+                await supabase
+                    .from('paquetes')
+                    .update({ estado: estadoDestino })
+                    .ilike('tracking', cleanTracking);
+                queryClient.invalidateQueries({ queryKey: ['paquetes'] });
+            }
+
+            toast.success(`Estado actualizado a ${getStatusLabel(estadoDestino)}`);
             setSelectedPrealerta(null);
             fetchData();
 
         } catch (err: any) {
             console.error('Error procesando estado operativo:', err);
-            alert('Error al procesar: ' + (err.message || err.details || JSON.stringify(err)));
+            toast.error('Error al procesar: ' + (err.message || err.details || JSON.stringify(err)));
         } finally {
             setProcesando(false);
         }
@@ -865,15 +893,19 @@ export function PreAlertsAdmin() {
     };
 
     // Cálculos de deuda y seguros memoizados para evitar recálculos en cada render
-    const { segurosPorCobrar, totalDeudaSeguros, segurosPagados, pendientesCount, recibidasCount } = useMemo(() => {
+    const { segurosPorCobrar, totalDeudaSeguros, segurosPagados, pendientesCount, recibidasCount, enTransitoCount, entregadosCount } = useMemo(() => {
         const porCobrar: any[] = [];
         const pagados: any[] = [];
         let deuda = 0;
         let pendientes = 0;
         let recibidas = 0;
+        let enTransito = 0;
+        let entregados = 0;
         for (const p of prealertas) {
             if (p.estado === 'pendiente') pendientes++;
             if (p.estado === 'recibido') recibidas++;
+            if (p.estado === 'en_transito') enTransito++;
+            if (p.estado === 'entregado') entregados++;
             if (p.con_seguro === true) {
                 if (p.fondo_seguros && p.fondo_seguros.length > 0) {
                     pagados.push(p);
@@ -888,7 +920,9 @@ export function PreAlertsAdmin() {
             totalDeudaSeguros: deuda,
             segurosPagados: pagados,
             pendientesCount: pendientes,
-            recibidasCount: recibidas
+            recibidasCount: recibidas,
+            enTransitoCount: enTransito,
+            entregadosCount: entregados
         };
     }, [prealertas]);
 
@@ -980,9 +1014,13 @@ export function PreAlertsAdmin() {
                 if (!matchesSearch) return false;
             }
 
-            // 2. Estado operativo
-            if (estadoFilter !== 'todos' && p.estado !== estadoFilter) {
-                return false;
+            // 2. Estado del sistema / operativo
+            if (estadoFilter !== 'todos') {
+                if (estadoFilter === 'en_bodega') {
+                    if (p.estado !== 'en_bodega' && p.estado !== 'procesada') return false;
+                } else if (p.estado !== estadoFilter) {
+                    return false;
+                }
             }
 
             // 3. Seguro
@@ -1010,13 +1048,8 @@ export function PreAlertsAdmin() {
             return true;
         });
 
-        // Ordenamiento
-        const estadoRank: Record<string, number> = {
-            pendiente: 0,
-            recibido: 1,
-            procesada: 2,
-            rechazada: 3,
-        };
+        // Ordenamiento usando la secuencia completa de estados del sistema
+        const getStatusRank = (estado?: string) => SYSTEM_STATUS_META[estado || '']?.rank ?? 99;
         const getDateMs = (item: any) => (item.created_at ? new Date(item.created_at).getTime() : 0);
         const getClientName = (item: any) =>
             `${item.clientes?.nombre || ''} ${item.clientes?.apellido || ''}`.trim();
@@ -1033,11 +1066,11 @@ export function PreAlertsAdmin() {
                 case 'fecha_desc':
                     return getDateMs(b) - getDateMs(a);
                 case 'prioridad': {
-                    const diff = (estadoRank[a.estado] ?? 9) - (estadoRank[b.estado] ?? 9);
+                    const diff = getStatusRank(a.estado) - getStatusRank(b.estado);
                     return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
                 }
                 case 'estado_rev': {
-                    const diff = (estadoRank[b.estado] ?? 9) - (estadoRank[a.estado] ?? 9);
+                    const diff = getStatusRank(b.estado) - getStatusRank(a.estado);
                     return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
                 }
                 case 'seguro_deuda': {
@@ -1363,14 +1396,26 @@ export function PreAlertsAdmin() {
                                 active: estadoFilter === 'recibido' && seguroFilter === 'todos',
                                 badge: recibidasCount,
                                 badgeClass: 'bg-blue-600 text-white',
-                                badgeTitle: 'Paquetes en bodega',
+                                badgeTitle: 'Paquetes recibidos en bodega',
                                 onClick: () => { setEstadoFilter('recibido'); setSeguroFilter('todos'); }
                             },
                             {
-                                id: 'procesadas',
-                                label: 'Procesadas',
-                                active: estadoFilter === 'procesada' && seguroFilter === 'todos',
-                                onClick: () => { setEstadoFilter('procesada'); setSeguroFilter('todos'); }
+                                id: 'en_transito',
+                                label: 'En Tránsito',
+                                active: estadoFilter === 'en_transito' && seguroFilter === 'todos',
+                                badge: enTransitoCount,
+                                badgeClass: 'bg-orange-500 text-white',
+                                badgeTitle: 'Paquetes en tránsito',
+                                onClick: () => { setEstadoFilter('en_transito'); setSeguroFilter('todos'); }
+                            },
+                            {
+                                id: 'entregados',
+                                label: 'Entregados',
+                                active: estadoFilter === 'entregado' && seguroFilter === 'todos',
+                                badge: entregadosCount,
+                                badgeClass: 'bg-emerald-600 text-white',
+                                badgeTitle: 'Paquetes entregados',
+                                onClick: () => { setEstadoFilter('entregado'); setSeguroFilter('todos'); }
                             }
                         ].map(tab => (
                             <button
@@ -1439,7 +1484,7 @@ export function PreAlertsAdmin() {
                             >
                                 <option value="fecha_desc">Orden: Más recientes primero</option>
                                 <option value="fecha_asc">Orden: Más antiguas primero</option>
-                                <option value="prioridad">Orden: Pendientes → Bodega → Procesadas</option>
+                                <option value="prioridad">Orden: Pendientes → Bodega → Tránsito → Entregado</option>
                                 <option value="seguro_deuda">Orden: Seguros por cobrar primero</option>
                                 <option value="valor_desc">Orden: Mayor valor declarado ($)</option>
                                 <option value="valor_asc">Orden: Menor valor declarado ($)</option>
@@ -1471,7 +1516,7 @@ export function PreAlertsAdmin() {
 
                         {/* Filtro Estado */}
                         <select
-                            aria-label="Filtrar por estado operativo"
+                            aria-label="Filtrar por estado del sistema"
                             value={estadoFilter}
                             onChange={(e) => setEstadoFilter(e.target.value as EstadoFilter)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-bold border outline-none cursor-pointer transition-all ${
@@ -1482,8 +1527,14 @@ export function PreAlertsAdmin() {
                         >
                             <option value="todos">Estado: Todos</option>
                             <option value="pendiente">Pendiente</option>
-                            <option value="recibido">En Bodega (Recibida)</option>
-                            <option value="procesada">En Almacén (Procesada)</option>
+                            <option value="recibido">Recibido (En Bodega)</option>
+                            <option value="en_bodega">En Bodega / Almacén</option>
+                            <option value="listo_consolidar">Listo Consolidar</option>
+                            <option value="consolidado">Consolidado</option>
+                            <option value="en_transito">En Tránsito</option>
+                            <option value="entregado">Entregado</option>
+                            <option value="devuelto">Devuelto</option>
+                            <option value="perdido">Perdido</option>
                             <option value="rechazada">Rechazada</option>
                         </select>
 
@@ -1920,19 +1971,17 @@ export function PreAlertsAdmin() {
                                                     ) : (
                                                         <div className="flex flex-col gap-1.5 items-center w-full">
                                                             <span className={`inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase border shadow-xs ${
-                                                                p.estado === 'procesada'
-                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                                    : p.estado === 'rechazada'
-                                                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                                                SYSTEM_STATUS_META[p.estado]?.badgeClass || 'bg-slate-50 text-slate-700 border-slate-200'
                                                             }`}>
-                                                                {p.estado === 'procesada' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
-                                                                {p.estado === 'pendiente' && <Clock className="w-3 h-3 text-amber-600" />}
-                                                                {p.estado === 'rechazada' && <XCircle className="w-3 h-3 text-rose-600" />}
-                                                                {p.estado === 'procesada' ? 'En Almacén' : p.estado}
+                                                                {(p.estado === 'entregado' || p.estado === 'procesada') && <CheckCircle2 className="w-3 h-3" />}
+                                                                {p.estado === 'pendiente' && <Clock className="w-3 h-3" />}
+                                                                {p.estado === 'en_transito' && <Truck className="w-3 h-3" />}
+                                                                {(p.estado === 'en_bodega' || p.estado === 'listo_consolidar' || p.estado === 'consolidado') && <Package className="w-3 h-3" />}
+                                                                {(p.estado === 'rechazada' || p.estado === 'devuelto' || p.estado === 'perdido') && <XCircle className="w-3 h-3" />}
+                                                                {getStatusLabel(p.estado)}
                                                             </span>
 
-                                                            {p.estado === 'procesada' ? (
+                                                            {['en_bodega', 'procesada', 'listo_consolidar'].includes(p.estado) ? (
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => openWarehouseModal(p)}
@@ -1942,7 +1991,7 @@ export function PreAlertsAdmin() {
                                                                     <Package className="w-3 h-3 text-emerald-600" />
                                                                     {pkgInfo?.peso_lbs ? 'Actualizar Peso' : 'Pesar / Almacén'}
                                                                 </button>
-                                                            ) : p.estado !== 'rechazada' && (
+                                                            ) : p.estado === 'pendiente' ? (
                                                                 <button
                                                                     type="button"
                                                                     disabled={isSavingThisBodega}
@@ -1957,7 +2006,7 @@ export function PreAlertsAdmin() {
                                                                     )}
                                                                     Ya en Bodega
                                                                 </button>
-                                                            )}
+                                                            ) : null}
                                                         </div>
                                                     )}
                                                 </div>
@@ -2169,14 +2218,38 @@ export function PreAlertsAdmin() {
                                         )}
                                     </div>
 
-                                    {/* ── SECCIÓN 2: ESTADO OPERATIVO (INDEPENDIENTE) ── */}
+                                    {/* ── SECCIÓN 2: ESTADO DEL SISTEMA / OPERATIVO (INDEPENDIENTE) ── */}
                                     <div className="space-y-3 pt-3 border-t border-slate-100">
                                         <div className="flex items-center justify-between">
-                                            <p className="text-xs font-bold text-slate-700 uppercase tracking-wider">2. Estado Operativo</p>
-                                            <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded uppercase">
-                                                Actual: {selectedPrealerta.estado}
+                                            <p className="text-xs font-bold text-slate-700 uppercase tracking-wider">2. Estado del Sistema</p>
+                                            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border uppercase ${SYSTEM_STATUS_META[selectedPrealerta.estado]?.badgeClass || 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                                                {getStatusLabel(selectedPrealerta.estado)}
                                             </span>
                                         </div>
+
+                                        <div>
+                                            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                                                Cambiar estado directamente
+                                            </label>
+                                            <select
+                                                disabled={procesando}
+                                                value={selectedPrealerta.estado}
+                                                onChange={(e) => handleProcesar(selectedPrealerta, e.target.value)}
+                                                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none cursor-pointer disabled:opacity-50"
+                                            >
+                                                <option value="pendiente">Pendiente</option>
+                                                <option value="recibido">Recibido (En Bodega)</option>
+                                                <option value="en_bodega">En Bodega</option>
+                                                <option value="listo_consolidar">Listo Consolidar</option>
+                                                <option value="consolidado">Consolidado</option>
+                                                <option value="en_transito">En Tránsito</option>
+                                                <option value="entregado">Entregado</option>
+                                                <option value="devuelto">Devuelto</option>
+                                                <option value="perdido">Perdido</option>
+                                                <option value="rechazada">Rechazada</option>
+                                            </select>
+                                        </div>
+
                                         <div className="grid grid-cols-2 gap-3">
                                             <button
                                                 onClick={() => {
@@ -2185,28 +2258,28 @@ export function PreAlertsAdmin() {
                                                     openWarehouseModal(target);
                                                 }}
                                                 disabled={procesando}
-                                                className="bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-xl font-medium text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-2 shadow-sm"
+                                                className="bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-xl font-medium text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                                             >
                                                 <Package className="w-4 h-4" /> Procesar Warehouse
                                             </button>
                                             <button
-                                                onClick={() => handleProcesar(selectedPrealerta, selectedPrealerta.estado === 'recibido' ? 'pendiente' : 'recibido')}
-                                                disabled={procesando}
-                                                className="bg-slate-800 hover:bg-slate-900 text-white p-3 rounded-xl font-medium text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
+                                                onClick={() => handleProcesar(selectedPrealerta, 'entregado')}
+                                                disabled={procesando || selectedPrealerta.estado === 'entregado'}
+                                                className="bg-emerald-600 hover:bg-emerald-700 text-white p-3 rounded-xl font-medium text-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
                                             >
-                                                <Building2 className="w-4 h-4" />
-                                                {selectedPrealerta.estado === 'recibido' ? 'Quitar de Bodega' : 'Ya en Bodega'}
+                                                <CheckCircle2 className="w-4 h-4" />
+                                                Marcar Entregado
                                             </button>
                                             <button
                                                 onClick={() => handleProcesar(selectedPrealerta, 'rechazada')}
                                                 disabled={procesando}
-                                                className="col-span-2 bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 focus:ring-4 focus:ring-rose-50 p-2 text-sm rounded-xl font-medium transition-all"
+                                                className="col-span-2 bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 focus:ring-4 focus:ring-rose-50 p-2 text-sm rounded-xl font-medium transition-all cursor-pointer"
                                             >
                                                 Rechazar Pre-Alerta
                                             </button>
                                         </div>
                                         <p className="text-[11px] text-slate-400 text-center">
-                                            ℹ️ Cambiar el estado operativo NO altera el pago del seguro. Ambos procesos están totalmente separados.
+                                            ℹ️ Los estados se sincronizan automáticamente con Inventario y NO alteran el pago del seguro.
                                         </p>
                                     </div>
                                 </div>

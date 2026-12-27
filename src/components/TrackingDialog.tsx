@@ -3,7 +3,9 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { X, Clock, MapPin, CheckCircle2, AlertTriangle, ShieldCheck, Truck, PackageCheck, Building2, Smartphone, Send, Calendar as CalIcon, MessageSquare } from 'lucide-react';
 import { format } from 'date-fns';
+import { useQueryClient } from '@tanstack/react-query';
 import { sendEmail } from '../utils/sendEmail';
+import { invalidatePrealertasCache } from '../pages/PreAlertsAdmin';
 
 interface TrackingDialogProps {
     consolidacionId: string;
@@ -37,6 +39,7 @@ const OPCIONES_ESTADO = [
 
 export function TrackingDialog({ consolidacionId, codigoMaster, onClose, onUpdate }: TrackingDialogProps) {
     const { user } = useAuth();
+    const queryClient = useQueryClient();
     const [historial, setHistorial] = useState<HistorialEstado[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -129,6 +132,8 @@ export function TrackingDialog({ consolidacionId, codigoMaster, onClose, onUpdat
                         .from('paquetes')
                         .update({ estado: paqueteEstadoDestino })
                         .in('id', packageIds);
+                    invalidatePrealertasCache();
+                    queryClient.invalidateQueries({ queryKey: ['paquetes'] });
                 }
 
                 // D) Insertar eventos históricos individuales para legibilidad del cliente

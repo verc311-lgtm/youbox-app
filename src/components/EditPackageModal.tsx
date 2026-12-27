@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
 import { X, Search, Loader2, Save, Package } from 'lucide-react';
+import { invalidatePrealertasCache } from '../pages/PreAlertsAdmin';
 
 interface Cliente {
     id: string;
@@ -210,6 +211,7 @@ export function EditPackageModal({ isOpen, onClose, paqueteId, onSuccess }: Edit
 
             if (error) throw error;
 
+            invalidatePrealertasCache();
             onSuccess();
             onClose();
         } catch (error: any) {

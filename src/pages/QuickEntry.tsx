@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useBodegas, useTransportistas } from '../hooks/useQueries';
 import { LabelPrinterModal } from '../components/LabelPrinterModal';
+import { invalidatePrealertasCache } from './PreAlertsAdmin';
 
 interface Cliente {
   id: string;
@@ -224,6 +225,7 @@ export function QuickEntry() {
 
       const { error } = await supabase.from('paquetes').insert([payload]);
       if (error) throw error;
+      invalidatePrealertasCache();
 
       // Mark as saved (green)
       setRows(cur => cur.map(r => r.id === rowId ? { ...r, isSaving: false, isSaved: true } : r));

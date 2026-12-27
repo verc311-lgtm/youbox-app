@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
 import { Package, Search, Trash2, X, Plus, Loader2, ChevronsRight, CheckCircle2 } from 'lucide-react';
+import { invalidatePrealertasCache } from '../pages/PreAlertsAdmin';
 
 interface Paquete {
     id: string;
@@ -161,6 +162,7 @@ export function ManageConsolidationModal({ isOpen, onClose, consolidationId, con
                 estado: 'consolidado'
             }).eq('id', paquete.id);
             if (statusError) throw statusError;
+            invalidatePrealertasCache();
 
             // Update UI State locally for speed
             const newAttached = [...attachedPaquetes, paquete];
@@ -190,6 +192,7 @@ export function ManageConsolidationModal({ isOpen, onClose, consolidationId, con
                 estado: 'en_bodega'
             }).eq('id', paquete.id);
             if (statusError) throw statusError;
+            invalidatePrealertasCache();
 
             // Update UI State locally
             const newAttached = attachedPaquetes.filter(p => p.id !== paquete.id);

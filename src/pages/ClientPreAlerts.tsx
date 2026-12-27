@@ -5,6 +5,7 @@ import { FileUp, Shield, MapPin, Clock, AlertCircle, ShieldCheck, FileText } fro
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { PreAlertModal } from '../components/PreAlertModal';
+import { SYSTEM_STATUS_META, getStatusLabel } from '../constants/packageStatuses';
 
 export function ClientPreAlerts() {
     const { user } = useAuth();
@@ -151,12 +152,8 @@ export function ClientPreAlerts() {
                                                 )}
                                             </td>
                                             <td className="p-4">
-                                                <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium capitalize border ${p.estado === 'pendiente' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                                    p.estado === 'procesada' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                                                        p.estado === 'recibido' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
-                                                            'bg-rose-50 text-rose-700 border-rose-200'
-                                                    }`}>
-                                                    {p.estado}
+                                                <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${SYSTEM_STATUS_META[p.estado]?.badgeClass || 'bg-slate-50 text-slate-700 border-slate-200'}`}>
+                                                    {getStatusLabel(p.estado)}
                                                 </span>
                                             </td>
                                         </tr>
