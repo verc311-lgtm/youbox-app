@@ -9,7 +9,6 @@ import {
     Package,
     ShoppingCart,
     ArrowLeft,
-    Check,
     AlertCircle,
     ChevronDown,
     Info,
@@ -94,7 +93,7 @@ const SHIPPING_ROUTES: Record<
 };
 
 const TASA_CAMBIO = 8.0;
-const CONCIERGE_MULTIPLIER = 1.17;
+const PURCHASE_MULTIPLIER = 1.15;
 const LAREDO_CARGO_EXPRESO_MIN_LBS = 5;
 
 type ExtractSource = 'screenshot_ai' | 'live_page' | 'web_search_ai' | 'ai_estimate' | 'manual';
@@ -240,7 +239,6 @@ export function PublicEstimator() {
     const [selectedDepto, setSelectedDepto] = useState('Quetzaltenango');
     const [deptoOpen, setDeptoOpen] = useState(false);
     const [deptoQuery, setDeptoQuery] = useState('');
-    const [weBuyIt, setWeBuyIt] = useState(false);
 
     const [inputMode, setInputMode] = useState<InputMode>('link');
     const [urlInput, setUrlInput] = useState('');
@@ -295,14 +293,13 @@ export function PublicEstimator() {
         [validProducts, activeRoute.rateQ]
     );
 
-    const totalMercaderia = useMemo(
-        () => validProducts.reduce((sum, p) => sum + p.priceUsd * p.quantity * TASA_CAMBIO, 0),
+    const totalCompra = useMemo(
+        () => validProducts.reduce((sum, p) => sum + p.priceUsd * p.quantity * TASA_CAMBIO * PURCHASE_MULTIPLIER, 0),
         [validProducts]
     );
 
-    const subtotal = totalMercaderia + totalLogistica + costoEntrega;
-    const conciergeFee = weBuyIt ? subtotal * (CONCIERGE_MULTIPLIER - 1) : 0;
-    const grandTotal = subtotal + conciergeFee;
+    const totalEnvio = totalLogistica + costoEntrega;
+    const totalAPagar = totalCompra + totalEnvio;
 
     const canOrder = validProducts.length > 0 && Boolean(selectedDepto);
 
@@ -645,8 +642,8 @@ export function PublicEstimator() {
                 (p, i) =>
                     `📦 *Producto ${i + 1}:* ${p.title}\n` +
                     (p.url ? `   🔗 ${p.url}\n` : '') +
-                    `   💲 $${p.priceUsd.toFixed(2)} USD × ${p.quantity} ud(s) = Q${(p.priceUsd * p.quantity * TASA_CAMBIO).toFixed(2)}\n` +
-                    `   ⚖️ ${roundUpLbs(p.weightLbs) * p.quantity} ${roundUpLbs(p.weightLbs) * p.quantity === 1 ? 'lb' : 'lbs'} × Q${activeRoute.rateQ.toFixed(2)}/lb = Q${(roundUpLbs(p.weightLbs) * p.quantity * activeRoute.rateQ).toFixed(2)}`
+                    `   💲 $${p.priceUsd.toFixed(2)} USD × ${p.quantity} ud(s)\n` +
+                    `   ⚖️ ${roundUpLbs(p.weightLbs) * p.quantity} ${roundUpLbs(p.weightLbs) * p.quantity === 1 ? 'lb' : 'lbs'}`
             )
             .join('\n\n');
 
@@ -659,10 +656,11 @@ export function PublicEstimator() {
         const message =
             `¡Hola YouBox GT! 👋 Hice una cotización en YouBox Smart:\n\n` +
             `🛣️ *Ruta:* ${activeRoute.name} (Q${activeRoute.rateQ.toFixed(2)}/lb Todo Incluido)\n` +
-            `🚚 *Destino:* ${deliveryText}\n` +
-            `🛠️ *Modalidad:* ${weBuyIt ? 'Lo compramos por ti (+17% gestión)' : 'Yo lo compro'}\n\n` +
+            `🚚 *Destino:* ${deliveryText}\n\n` +
             `${lines}\n\n` +
-            `🔥 *TOTAL ESTIMADO: Q${grandTotal.toFixed(2)}*\n` +
+            `🛒 *Total compra:* Q${totalCompra.toFixed(2)}\n` +
+            `📦 *Total envío:* Q${totalEnvio.toFixed(2)}\n` +
+            `🔥 *TOTAL A PAGAR: Q${totalAPagar.toFixed(2)}*\n` +
             `_⚠️ Estimado sujeto a verificación de precio y peso real en bodega._`;
 
         window.open(`https://wa.me/50256466611?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
@@ -1166,58 +1164,6 @@ export function PublicEstimator() {
                                 </div>
                             )}
                         </section>
-
-                        {/* Step 3: Modality */}
-                        {validProducts.length > 0 && (
-                            <section className="rounded-3xl bg-[#0a142d]/95 border border-white/10 p-4 sm:p-6">
-                                <div className="flex items-center gap-3 mb-4">
-                                    <span className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-500 to-sky-400 flex items-center justify-center text-xs font-black text-white shadow-md shadow-blue-500/30">
-                                        3
-                                    </span>
-                                    <span className="text-xs font-black uppercase tracking-widest text-white">
-                                        Modalidad de compra
-                                    </span>
-                                </div>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <button
-                                        type="button"
-                                        onClick={() => setWeBuyIt(false)}
-                                        className={`flex items-center gap-3.5 p-4 rounded-2xl border-2 text-left transition-all cursor-pointer ${
-                                            !weBuyIt
-                                                ? 'border-sky-400 bg-blue-500/15 text-white'
-                                                : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20'
-                                        }`}
-                                    >
-                                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${!weBuyIt ? 'bg-sky-400 text-[#050a18]' : 'bg-white/10 text-slate-400'}`}>
-                                            <Package className="w-4 h-4" />
-                                        </div>
-                                        <div>
-                                            <p className="font-black text-xs uppercase tracking-wide">Yo lo compro</p>
-                                            <p className="text-[11px] text-slate-400 mt-0.5">Pagas en la tienda y lo envías a tu casillero</p>
-                                        </div>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => setWeBuyIt(true)}
-                                        className={`flex items-center gap-3.5 p-4 rounded-2xl border-2 text-left transition-all cursor-pointer ${
-                                            weBuyIt
-                                                ? 'border-emerald-400 bg-emerald-500/15 text-white'
-                                                : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20'
-                                        }`}
-                                    >
-                                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${weBuyIt ? 'bg-emerald-400 text-[#050a18]' : 'bg-white/10 text-slate-400'}`}>
-                                            {weBuyIt ? <Check className="w-4 h-4" /> : <ShoppingCart className="w-4 h-4" />}
-                                        </div>
-                                        <div>
-                                            <p className="font-black text-xs uppercase tracking-wide">Lo compramos por ti</p>
-                                            <p className="text-[11px] text-slate-400 mt-0.5">Servicio asistido (+17% gestión de compra)</p>
-                                        </div>
-                                    </button>
-                                </div>
-                            </section>
-                        )}
                     </div>
 
                     {/* RIGHT COLUMN — Modern Smart Receipt */}
@@ -1237,7 +1183,7 @@ export function PublicEstimator() {
                                     {activeRoute.flag} Ruta {activeRoute.name} · Q{activeRoute.rateQ.toFixed(2)}/lb
                                 </p>
                                 <p className="text-[11px] text-blue-200/80 mt-0.5">
-                                    Destino: {selectedDepto || 'Sin seleccionar'} · Cambio Q{TASA_CAMBIO.toFixed(2)}
+                                    Destino: {selectedDepto || 'Sin seleccionar'}
                                 </p>
                             </div>
 
@@ -1260,64 +1206,53 @@ export function PublicEstimator() {
                                                         </span>
                                                     </div>
                                                     <span className="font-extrabold text-sm text-slate-900 shrink-0">
-                                                        Q{(p.priceUsd * p.quantity * TASA_CAMBIO).toFixed(2)}
+                                                        Q{(p.priceUsd * p.quantity * TASA_CAMBIO * PURCHASE_MULTIPLIER).toFixed(2)}
                                                     </span>
                                                 </div>
                                             ))}
                                         </div>
 
-                                        {/* Logistics */}
-                                        <div className="flex justify-between items-start border-b border-slate-100 pb-2.5 pt-1">
+                                        {/* Total Compra */}
+                                        <div className="flex justify-between items-center border-b border-slate-100 pb-2.5 pt-1">
                                             <div>
-                                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
-                                                    Flete Todo Incluido
+                                                <span className="text-[11px] font-black text-slate-700 uppercase tracking-wider block">
+                                                    Total compra
                                                 </span>
                                                 <span className="text-[11px] text-slate-500">
-                                                    {totalWeightLbs} {totalWeightLbs === 1 ? 'lb' : 'lbs'} @ Q{activeRoute.rateQ.toFixed(2)} / lb
+                                                    {validProducts.reduce((sum, p) => sum + p.quantity, 0)}{' '}
+                                                    {validProducts.reduce((sum, p) => sum + p.quantity, 0) === 1 ? 'producto' : 'productos'}
                                                 </span>
                                             </div>
                                             <span className="font-extrabold text-sm text-slate-900">
-                                                Q{totalLogistica.toFixed(2)}
+                                                Q{totalCompra.toFixed(2)}
                                             </span>
                                         </div>
 
-                                        {/* Delivery */}
+                                        {/* Total Envío */}
                                         <div className="flex justify-between items-start border-b border-slate-100 pb-2.5">
                                             <div>
-                                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
-                                                    Entrega en Guatemala
+                                                <span className="text-[11px] font-black text-slate-700 uppercase tracking-wider block">
+                                                    Total envío
                                                 </span>
-                                                <span className="text-[11px] font-semibold text-emerald-600">
-                                                    {cargoExpresoIncluded
-                                                        ? `${selectedDepto} · Cargo Expreso ≥ 5 lb`
-                                                        : selectedDepto || 'Sin destino'}
+                                                <span className="text-[11px] text-slate-500 block">
+                                                    {totalWeightLbs} {totalWeightLbs === 1 ? 'lb' : 'lbs'} @ Q{activeRoute.rateQ.toFixed(2)}/lb
+                                                    {costoEntrega > 0
+                                                        ? ` + Entrega Q${costoEntrega.toFixed(0)}`
+                                                        : cargoExpresoIncluded
+                                                        ? ' · Cargo Expreso incluido'
+                                                        : ' · Entrega GRATIS'}
                                                 </span>
                                             </div>
-                                            <span className={`font-extrabold text-sm ${costoEntrega === 0 ? 'text-emerald-600' : 'text-slate-900'}`}>
-                                                {costoEntrega === 0 ? 'GRATIS' : `Q${costoEntrega.toFixed(2)}`}
+                                            <span className="font-extrabold text-sm text-slate-900 shrink-0">
+                                                Q{totalEnvio.toFixed(2)}
                                             </span>
                                         </div>
-
-                                        {/* Concierge fee if active */}
-                                        {weBuyIt && (
-                                            <div className="flex justify-between items-start border-b border-slate-100 pb-2.5">
-                                                <div>
-                                                    <span className="text-[10px] font-black text-emerald-600 uppercase tracking-wider block">
-                                                        Lo compramos por ti
-                                                    </span>
-                                                    <span className="text-[11px] text-slate-500">Gestión corporativa (+17%)</span>
-                                                </div>
-                                                <span className="font-extrabold text-sm text-slate-900">
-                                                    Q{conciergeFee.toFixed(2)}
-                                                </span>
-                                            </div>
-                                        )}
                                     </>
                                 ) : (
                                     <div className="py-7 text-center space-y-1.5">
                                         <Package className="w-9 h-9 text-slate-300 mx-auto" />
                                         <p className="text-slate-500 text-xs font-semibold">
-                                            Sube una captura o pega un enlace para calcular tu cotización
+                                            Pega un enlace o sube una captura para calcular tu cotización
                                         </p>
                                     </div>
                                 )}
@@ -1327,10 +1262,10 @@ export function PublicEstimator() {
                             <div className="px-6 pb-4">
                                 <div className="rounded-2xl bg-gradient-to-br from-[#071535] to-[#0f2454] p-5 text-center text-white shadow-lg">
                                     <span className="text-[10px] font-black uppercase tracking-[0.25em] text-sky-300 block">
-                                        Total Estimado
+                                        Total a pagar
                                     </span>
                                     <span className="text-3xl sm:text-4xl font-black tracking-tight mt-1 block">
-                                        Q{grandTotal.toFixed(2)}
+                                        Q{totalAPagar.toFixed(2)}
                                     </span>
                                     {cargoExpresoIncluded && (
                                         <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-400/20 border border-emerald-400/40 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
