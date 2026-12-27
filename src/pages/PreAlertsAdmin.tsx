@@ -2,10 +2,30 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
-import { Shield, Search, FileText, CheckCircle2, Clock, XCircle, DollarSign, HandCoins, PlusCircle, Loader2, Upload, Pencil, Download, Calendar, AlertCircle, ShieldCheck, Copy, Check, User, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Package, RotateCcw } from 'lucide-react';
+import { Shield, Search, FileText, CheckCircle2, Clock, XCircle, DollarSign, HandCoins, PlusCircle, Loader2, Upload, Pencil, Download, Calendar, AlertCircle, ShieldCheck, Copy, Check, User, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Package, RotateCcw, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
+
+type SortOption =
+    | 'fecha_desc'
+    | 'fecha_asc'
+    | 'prioridad'
+    | 'estado_rev'
+    | 'seguro_deuda'
+    | 'valor_desc'
+    | 'valor_asc'
+    | 'cliente_asc'
+    | 'cliente_desc'
+    | 'casillero_asc'
+    | 'casillero_desc'
+    | 'tracking_asc'
+    | 'tracking_desc'
+    | 'bodega_asc';
+
+type EstadoFilter = 'todos' | 'pendiente' | 'recibido' | 'procesada' | 'rechazada';
+type SeguroFilter = 'todos' | 'con_seguro' | 'por_cobrar' | 'pagado' | 'sin_seguro';
+type DateFilter = 'todas' | 'hoy' | '7d' | '30d' | 'mes' | 'custom';
 
 // Caché en memoria para apertura instantánea al volver a la pantalla
 let prealertasCache: {
@@ -34,7 +54,13 @@ export function PreAlertsAdmin() {
     );
     const fetchVersionRef = useRef(0);
     const [searchTerm, setSearchTerm] = useState('');
-    const [filterMode, setFilterMode] = useState('todas');
+    const [estadoFilter, setEstadoFilter] = useState<EstadoFilter>('todos');
+    const [seguroFilter, setSeguroFilter] = useState<SeguroFilter>('todos');
+    const [bodegaFilter, setBodegaFilter] = useState<string>('todas');
+    const [dateFilter, setDateFilter] = useState<DateFilter>('todas');
+    const [dateFrom, setDateFrom] = useState<string>('');
+    const [dateTo, setDateTo] = useState<string>('');
+    const [sortBy, setSortBy] = useState<SortOption>('fecha_desc');
 
     // Admin manage modal
     const [selectedPrealerta, setSelectedPrealerta] = useState<any | null>(null);
@@ -866,26 +892,197 @@ export function PreAlertsAdmin() {
         };
     }, [prealertas]);
 
+    // Opciones dinámicas de bodega (siempre incluyendo las principales + cualquier otra presente)
+    const bodegaOptions = useMemo(() => {
+        const defaults = ['Greensboro', 'Tapachula', 'Laredo'];
+        const seen = new Set(defaults.map(n => n.toLowerCase()));
+        const extras: string[] = [];
+        for (const b of bodegas) {
+            const name = (b?.nombre || '').trim();
+            if (name && !seen.has(name.toLowerCase()) && !name.toLowerCase().includes('mazate')) {
+                seen.add(name.toLowerCase());
+                extras.push(name);
+            }
+        }
+        for (const p of prealertas) {
+            const name = (p?.bodegas?.nombre || '').trim();
+            if (name && !seen.has(name.toLowerCase()) && !name.toLowerCase().includes('mazate')) {
+                seen.add(name.toLowerCase());
+                extras.push(name);
+            }
+        }
+        return [...defaults, ...extras];
+    }, [bodegas, prealertas]);
+
+    const activeFilterCount = useMemo(() => {
+        let count = 0;
+        if (searchTerm.trim()) count++;
+        if (estadoFilter !== 'todos') count++;
+        if (seguroFilter !== 'todos') count++;
+        if (bodegaFilter !== 'todas') count++;
+        if (dateFilter !== 'todas') count++;
+        return count;
+    }, [searchTerm, estadoFilter, seguroFilter, bodegaFilter, dateFilter]);
+
+    const hasActiveFiltersOrSort = activeFilterCount > 0 || sortBy !== 'fecha_desc';
+
+    const clearAllFilters = () => {
+        setSearchTerm('');
+        setEstadoFilter('todos');
+        setSeguroFilter('todos');
+        setBodegaFilter('todas');
+        setDateFilter('todas');
+        setDateFrom('');
+        setDateTo('');
+        setSortBy('fecha_desc');
+    };
+
+    const toggleColumnSort = (asc: SortOption, desc: SortOption, defaultFirst: SortOption) => {
+        setSortBy(prev => {
+            if (prev === desc) return asc;
+            if (prev === asc) return desc;
+            return defaultFirst;
+        });
+    };
+
     const filteredData = useMemo(() => {
-        const term = searchTerm.toLowerCase();
-        return prealertas.filter(p => {
-            const matchesSearch = !term ||
-                p.tracking.toLowerCase().includes(term) ||
-                p.clientes?.locker_id?.toLowerCase().includes(term) ||
-                p.clientes?.nombre?.toLowerCase().includes(term);
+        const term = searchTerm.trim().toLowerCase();
+        const bodegaTerm = bodegaFilter.toLowerCase();
 
-            if (!matchesSearch) return false;
+        // Pre-calcular límites de fecha
+        const now = new Date();
+        let minTime: number | null = null;
+        let maxTime: number | null = null;
+        if (dateFilter === 'hoy') {
+            minTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        } else if (dateFilter === '7d') {
+            const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+            minTime = d.getTime();
+        } else if (dateFilter === '30d') {
+            const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
+            minTime = d.getTime();
+        } else if (dateFilter === 'mes') {
+            minTime = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+        } else if (dateFilter === 'custom') {
+            if (dateFrom) minTime = new Date(`${dateFrom}T00:00:00`).getTime();
+            if (dateTo) maxTime = new Date(`${dateTo}T23:59:59.999`).getTime();
+        }
 
-            if (filterMode === 'procesadas') return p.estado === 'procesada';
-            if (filterMode === 'recibidas') return p.estado === 'recibido';
-            if (filterMode === 'seguros') return p.con_seguro === true;
-            if (filterMode === 'greensboro') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('greensboro');
-            if (filterMode === 'tapachula') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('tapachula');
-            if (filterMode === 'laredo') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('laredo');
+        const filtered = prealertas.filter(p => {
+            // 1. Búsqueda textual (tracking, casillero, nombre completo, bodega)
+            if (term) {
+                const fullName = `${p.clientes?.nombre || ''} ${p.clientes?.apellido || ''}`.toLowerCase();
+                const matchesSearch =
+                    (p.tracking || '').toLowerCase().includes(term) ||
+                    (p.clientes?.locker_id || '').toLowerCase().includes(term) ||
+                    fullName.includes(term) ||
+                    (p.bodegas?.nombre || '').toLowerCase().includes(term);
+                if (!matchesSearch) return false;
+            }
+
+            // 2. Estado operativo
+            if (estadoFilter !== 'todos' && p.estado !== estadoFilter) {
+                return false;
+            }
+
+            // 3. Seguro
+            if (seguroFilter !== 'todos') {
+                const hasPago = Boolean(p.fondo_seguros && p.fondo_seguros.length > 0);
+                if (seguroFilter === 'con_seguro' && p.con_seguro !== true) return false;
+                if (seguroFilter === 'por_cobrar' && !(p.con_seguro === true && !hasPago)) return false;
+                if (seguroFilter === 'pagado' && !(p.con_seguro === true && hasPago)) return false;
+                if (seguroFilter === 'sin_seguro' && p.con_seguro === true) return false;
+            }
+
+            // 4. Bodega
+            if (bodegaFilter !== 'todas') {
+                const pBodega = (p.bodegas?.nombre || '').toLowerCase();
+                if (!pBodega.includes(bodegaTerm)) return false;
+            }
+
+            // 5. Rango de fecha
+            if (minTime !== null || maxTime !== null) {
+                const createdMs = p.created_at ? new Date(p.created_at).getTime() : 0;
+                if (minTime !== null && createdMs < minTime) return false;
+                if (maxTime !== null && createdMs > maxTime) return false;
+            }
 
             return true;
         });
-    }, [prealertas, searchTerm, filterMode]);
+
+        // Ordenamiento
+        const estadoRank: Record<string, number> = {
+            pendiente: 0,
+            recibido: 1,
+            procesada: 2,
+            rechazada: 3,
+        };
+        const getDateMs = (item: any) => (item.created_at ? new Date(item.created_at).getTime() : 0);
+        const getClientName = (item: any) =>
+            `${item.clientes?.nombre || ''} ${item.clientes?.apellido || ''}`.trim();
+        const getInsuranceRank = (item: any) => {
+            if (!item.con_seguro) return 2;
+            const hasPago = Boolean(item.fondo_seguros && item.fondo_seguros.length > 0);
+            return hasPago ? 1 : 0; // 0 = Debe seguro (prioridad), 1 = Pagado, 2 = Sin seguro
+        };
+
+        return [...filtered].sort((a, b) => {
+            switch (sortBy) {
+                case 'fecha_asc':
+                    return getDateMs(a) - getDateMs(b);
+                case 'fecha_desc':
+                    return getDateMs(b) - getDateMs(a);
+                case 'prioridad': {
+                    const diff = (estadoRank[a.estado] ?? 9) - (estadoRank[b.estado] ?? 9);
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'estado_rev': {
+                    const diff = (estadoRank[b.estado] ?? 9) - (estadoRank[a.estado] ?? 9);
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'seguro_deuda': {
+                    const diff = getInsuranceRank(a) - getInsuranceRank(b);
+                    if (diff !== 0) return diff;
+                    const montoDiff = Number(b.monto_seguro || 0) - Number(a.monto_seguro || 0);
+                    return montoDiff !== 0 ? montoDiff : getDateMs(b) - getDateMs(a);
+                }
+                case 'valor_desc': {
+                    const diff = Number(b.valor_factura || 0) - Number(a.valor_factura || 0);
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'valor_asc': {
+                    const diff = Number(a.valor_factura || 0) - Number(b.valor_factura || 0);
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'cliente_asc': {
+                    const diff = getClientName(a).localeCompare(getClientName(b), 'es', { sensitivity: 'base' });
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'cliente_desc': {
+                    const diff = getClientName(b).localeCompare(getClientName(a), 'es', { sensitivity: 'base' });
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'casillero_asc': {
+                    const diff = (a.clientes?.locker_id || 'ZZZ').localeCompare(b.clientes?.locker_id || 'ZZZ', undefined, { numeric: true, sensitivity: 'base' });
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'casillero_desc': {
+                    const diff = (b.clientes?.locker_id || '').localeCompare(a.clientes?.locker_id || '', undefined, { numeric: true, sensitivity: 'base' });
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                case 'tracking_asc':
+                    return (a.tracking || '').localeCompare(b.tracking || '', undefined, { numeric: true, sensitivity: 'base' });
+                case 'tracking_desc':
+                    return (b.tracking || '').localeCompare(a.tracking || '', undefined, { numeric: true, sensitivity: 'base' });
+                case 'bodega_asc': {
+                    const diff = (a.bodegas?.nombre || 'ZZZ').localeCompare(b.bodegas?.nombre || 'ZZZ', 'es', { sensitivity: 'base' });
+                    return diff !== 0 ? diff : getDateMs(b) - getDateMs(a);
+                }
+                default:
+                    return getDateMs(b) - getDateMs(a);
+            }
+        });
+    }, [prealertas, searchTerm, estadoFilter, seguroFilter, bodegaFilter, dateFilter, dateFrom, dateTo, sortBy]);
 
     // Paginación y control de interfaz ordenada
     const [currentPage, setCurrentPage] = useState(1);
@@ -894,7 +1091,7 @@ export function PreAlertsAdmin() {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [searchTerm, filterMode]);
+    }, [searchTerm, estadoFilter, seguroFilter, bodegaFilter, dateFilter, dateFrom, dateTo, sortBy]);
 
     const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
     const paginatedData = useMemo(() => {
@@ -1022,7 +1219,18 @@ export function PreAlertsAdmin() {
             {/* Metrics */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 {/* 1. Operativas Pendientes */}
-                <div className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm relative overflow-hidden">
+                <button
+                    type="button"
+                    onClick={() => {
+                        setEstadoFilter(prev => prev === 'pendiente' ? 'todos' : 'pendiente');
+                        setSeguroFilter('todos');
+                    }}
+                    className={`text-left bg-white rounded-2xl p-6 border shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
+                        estadoFilter === 'pendiente' && seguroFilter === 'todos'
+                            ? 'border-amber-400 ring-2 ring-amber-200'
+                            : 'border-slate-100'
+                    }`}
+                >
                     <div className="flex justify-between items-start mb-2">
                         <div>
                             <p className="text-sm font-medium text-slate-500">Pre-Alertas Pendientes</p>
@@ -1037,10 +1245,21 @@ export function PreAlertsAdmin() {
                     <p className="text-xs text-slate-400 mt-1">
                         Pendientes de validación y recepción física.
                     </p>
-                </div>
+                </button>
 
                 {/* 2. Seguros Por Cobrar (Deuda) */}
-                <div className="bg-gradient-to-br from-rose-50 to-amber-50 rounded-2xl p-6 border border-rose-200 shadow-sm relative overflow-hidden">
+                <button
+                    type="button"
+                    onClick={() => {
+                        setSeguroFilter(prev => prev === 'por_cobrar' ? 'todos' : 'por_cobrar');
+                        setEstadoFilter('todos');
+                    }}
+                    className={`text-left bg-gradient-to-br from-rose-50 to-amber-50 rounded-2xl p-6 border shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
+                        seguroFilter === 'por_cobrar'
+                            ? 'border-rose-400 ring-2 ring-rose-200'
+                            : 'border-rose-200'
+                    }`}
+                >
                     <div className="flex justify-between items-start mb-2">
                         <div>
                             <p className="text-sm font-bold text-rose-700 flex items-center gap-1.5">
@@ -1058,10 +1277,27 @@ export function PreAlertsAdmin() {
                     <p className="text-xs text-rose-600/90 font-medium mt-1">
                         <b>{segurosPorCobrar.length}</b> paquete{segurosPorCobrar.length === 1 ? '' : 's'} con seguro pendiente de pago.
                     </p>
-                </div>
+                </button>
 
                 {/* 3. Fondo Fijo Cobrado */}
-                <div className="bg-gradient-to-br from-emerald-700 to-teal-800 rounded-2xl p-6 shadow-md relative overflow-hidden text-white">
+                <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                        setSeguroFilter(prev => prev === 'pagado' ? 'todos' : 'pagado');
+                        setEstadoFilter('todos');
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSeguroFilter(prev => prev === 'pagado' ? 'todos' : 'pagado');
+                            setEstadoFilter('todos');
+                        }
+                    }}
+                    className={`bg-gradient-to-br from-emerald-700 to-teal-800 rounded-2xl p-6 shadow-md relative overflow-hidden text-white transition-all hover:-translate-y-0.5 hover:shadow-lg cursor-pointer ${
+                        seguroFilter === 'pagado' ? 'ring-2 ring-emerald-300' : ''
+                    }`}
+                >
                     <div className="absolute -right-6 -top-6 h-32 w-32 bg-white opacity-10 rounded-full blur-2xl"></div>
                     <div className="flex justify-between items-start mb-2 relative z-10">
                         <div>
@@ -1073,8 +1309,12 @@ export function PreAlertsAdmin() {
                                 $ {fondoTotal.toFixed(2)} USD
                             </h3>
                         </div>
-                        <button 
-                            onClick={() => setShowDebitModal(true)}
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setShowDebitModal(true);
+                            }}
                             className="h-11 w-11 rounded-xl bg-white/10 hover:bg-white/20 transition-colors flex items-center justify-center text-white backdrop-blur-sm cursor-pointer"
                             title="Debitar fondo por paquete extraviado"
                         >
@@ -1089,31 +1329,71 @@ export function PreAlertsAdmin() {
 
             {/* Table Section */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col">
-                <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+                {/* Fila 1: Vistas rápidas + Buscador */}
+                <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
                     <div className="flex bg-slate-100 p-1 rounded-xl w-full lg:w-auto overflow-x-auto no-scrollbar">
-                        {['Todas', 'Seguros', 'Procesadas', 'Recibidas', 'Greensboro', 'Tapachula', 'Laredo'].map(f => (
+                        {[
+                            {
+                                id: 'todas',
+                                label: 'Todas',
+                                active: estadoFilter === 'todos' && seguroFilter === 'todos',
+                                onClick: () => { setEstadoFilter('todos'); setSeguroFilter('todos'); }
+                            },
+                            {
+                                id: 'pendientes',
+                                label: 'Pendientes',
+                                active: estadoFilter === 'pendiente' && seguroFilter === 'todos',
+                                badge: pendientesCount,
+                                badgeClass: 'bg-amber-500 text-white',
+                                badgeTitle: 'Pre-alertas pendientes',
+                                onClick: () => { setEstadoFilter('pendiente'); setSeguroFilter('todos'); }
+                            },
+                            {
+                                id: 'seguros',
+                                label: 'Seguros',
+                                active: seguroFilter === 'con_seguro' || seguroFilter === 'por_cobrar' || seguroFilter === 'pagado',
+                                badge: segurosPorCobrar.length,
+                                badgeClass: 'bg-rose-500 text-white',
+                                badgeTitle: 'Seguros pendientes de cobro',
+                                onClick: () => { setSeguroFilter('con_seguro'); setEstadoFilter('todos'); }
+                            },
+                            {
+                                id: 'recibidas',
+                                label: 'Recibidas',
+                                active: estadoFilter === 'recibido' && seguroFilter === 'todos',
+                                badge: recibidasCount,
+                                badgeClass: 'bg-blue-600 text-white',
+                                badgeTitle: 'Paquetes en bodega',
+                                onClick: () => { setEstadoFilter('recibido'); setSeguroFilter('todos'); }
+                            },
+                            {
+                                id: 'procesadas',
+                                label: 'Procesadas',
+                                active: estadoFilter === 'procesada' && seguroFilter === 'todos',
+                                onClick: () => { setEstadoFilter('procesada'); setSeguroFilter('todos'); }
+                            }
+                        ].map(tab => (
                             <button
-                                key={f}
-                                onClick={() => setFilterMode(f.toLowerCase())}
-                                className={`px-4 py-1.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all ${filterMode === f.toLowerCase() ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                                key={tab.id}
+                                type="button"
+                                onClick={tab.onClick}
+                                className={`px-3.5 py-1.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all cursor-pointer ${
+                                    tab.active ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                                }`}
                             >
-                                {f}
-                                {f === 'Seguros' && segurosPorCobrar.length > 0 && (
+                                {tab.label}
+                                {tab.badge !== undefined && tab.badge > 0 && (
                                     <span
-                                        className="ml-1.5 px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px] font-bold"
-                                        title="Seguros pendientes de cobro"
+                                        className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold ${tab.badgeClass}`}
+                                        title={tab.badgeTitle}
                                     >
-                                        {segurosPorCobrar.length}
-                                    </span>
-                                )}
-                                {f === 'Recibidas' && recibidasCount > 0 && (
-                                    <span className="ml-1.5 px-1.5 py-0.2 bg-blue-600 text-white rounded-full text-[10px] font-bold">
-                                        {recibidasCount}
+                                        {tab.badge}
                                     </span>
                                 )}
                             </button>
                         ))}
                     </div>
+
                     <div className="relative w-full lg:w-80 shrink-0">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                         <input
@@ -1121,21 +1401,279 @@ export function PreAlertsAdmin() {
                             placeholder="Buscar por tracking, cliente, casillero..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
-                            className="w-full pl-9 pr-4 py-2 bg-slate-50 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 transition-shadow"
+                            className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-base sm:text-sm focus:bg-white focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
                         />
+                        {searchTerm && (
+                            <button
+                                type="button"
+                                onClick={() => setSearchTerm('')}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full cursor-pointer"
+                                title="Limpiar búsqueda"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        )}
                     </div>
                 </div>
 
+                {/* Fila 2: Barra de Ordenamiento y Filtros Combinables */}
+                <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-100 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wider mr-1">
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Ordenar y Filtrar</span>
+                        </div>
+
+                        {/* Ordenar por */}
+                        <div className="relative inline-flex items-center">
+                            <ArrowUpDown className={`w-3.5 h-3.5 absolute left-2.5 pointer-events-none ${sortBy !== 'fecha_desc' ? 'text-blue-600' : 'text-slate-400'}`} />
+                            <select
+                                aria-label="Ordenar pre-alertas por"
+                                value={sortBy}
+                                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                                className={`pl-8 pr-7 py-1.5 rounded-lg text-xs font-bold border outline-none cursor-pointer transition-all ${
+                                    sortBy !== 'fecha_desc'
+                                        ? 'bg-blue-50 text-blue-700 border-blue-200 ring-1 ring-blue-200/70'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                                }`}
+                            >
+                                <option value="fecha_desc">Orden: Más recientes primero</option>
+                                <option value="fecha_asc">Orden: Más antiguas primero</option>
+                                <option value="prioridad">Orden: Pendientes → Bodega → Procesadas</option>
+                                <option value="seguro_deuda">Orden: Seguros por cobrar primero</option>
+                                <option value="valor_desc">Orden: Mayor valor declarado ($)</option>
+                                <option value="valor_asc">Orden: Menor valor declarado ($)</option>
+                                <option value="cliente_asc">Orden: Cliente (A → Z)</option>
+                                <option value="cliente_desc">Orden: Cliente (Z → A)</option>
+                                <option value="casillero_asc">Orden: Casillero (Menor → Mayor)</option>
+                                <option value="casillero_desc">Orden: Casillero (Mayor → Menor)</option>
+                                <option value="bodega_asc">Orden: Bodega (A → Z)</option>
+                                <option value="tracking_asc">Orden: N° Guía (A → Z)</option>
+                            </select>
+                        </div>
+
+                        {/* Filtro Bodega */}
+                        <select
+                            aria-label="Filtrar por bodega"
+                            value={bodegaFilter}
+                            onChange={(e) => setBodegaFilter(e.target.value)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border outline-none cursor-pointer transition-all ${
+                                bodegaFilter !== 'todas'
+                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200 ring-1 ring-indigo-200/70'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                            }`}
+                        >
+                            <option value="todas">Bodega: Todas</option>
+                            {bodegaOptions.map(bName => (
+                                <option key={bName} value={bName}>{bName}</option>
+                            ))}
+                        </select>
+
+                        {/* Filtro Estado */}
+                        <select
+                            aria-label="Filtrar por estado operativo"
+                            value={estadoFilter}
+                            onChange={(e) => setEstadoFilter(e.target.value as EstadoFilter)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border outline-none cursor-pointer transition-all ${
+                                estadoFilter !== 'todos'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200 ring-1 ring-amber-200/70'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                            }`}
+                        >
+                            <option value="todos">Estado: Todos</option>
+                            <option value="pendiente">Pendiente</option>
+                            <option value="recibido">En Bodega (Recibida)</option>
+                            <option value="procesada">En Almacén (Procesada)</option>
+                            <option value="rechazada">Rechazada</option>
+                        </select>
+
+                        {/* Filtro Seguro */}
+                        <select
+                            aria-label="Filtrar por seguro"
+                            value={seguroFilter}
+                            onChange={(e) => setSeguroFilter(e.target.value as SeguroFilter)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border outline-none cursor-pointer transition-all ${
+                                seguroFilter !== 'todos'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200 ring-1 ring-rose-200/70'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                            }`}
+                        >
+                            <option value="todos">Seguro: Todos</option>
+                            <option value="con_seguro">Con Seguro (Todos)</option>
+                            <option value="por_cobrar">Por Cobrar (Deuda)</option>
+                            <option value="pagado">Seguro Pagado</option>
+                            <option value="sin_seguro">Sin Seguro</option>
+                        </select>
+
+                        {/* Filtro Fecha */}
+                        <div className="relative inline-flex items-center">
+                            <Calendar className={`w-3.5 h-3.5 absolute left-2.5 pointer-events-none ${dateFilter !== 'todas' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                            <select
+                                aria-label="Filtrar por rango de fecha"
+                                value={dateFilter}
+                                onChange={(e) => {
+                                    const val = e.target.value as DateFilter;
+                                    setDateFilter(val);
+                                    if (val !== 'custom') {
+                                        setDateFrom('');
+                                        setDateTo('');
+                                    }
+                                }}
+                                className={`pl-8 pr-6 py-1.5 rounded-lg text-xs font-bold border outline-none cursor-pointer transition-all ${
+                                    dateFilter !== 'todas'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 ring-1 ring-emerald-200/70'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                                }`}
+                            >
+                                <option value="todas">Fecha: Todas</option>
+                                <option value="hoy">Hoy</option>
+                                <option value="7d">Últimos 7 días</option>
+                                <option value="30d">Últimos 30 días</option>
+                                <option value="mes">Este mes</option>
+                                <option value="custom">Rango personalizado...</option>
+                            </select>
+                        </div>
+
+                        {/* Contador de resultados + Botón limpiar */}
+                        <div className="flex items-center gap-2 ml-auto">
+                            <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 px-2.5 py-1 rounded-lg">
+                                <b className="text-slate-800">{filteredData.length}</b> resultado{filteredData.length === 1 ? '' : 's'}
+                            </span>
+                            {hasActiveFiltersOrSort && (
+                                <button
+                                    type="button"
+                                    onClick={clearAllFilters}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-200/80 hover:bg-rose-100 text-slate-700 hover:text-rose-700 text-xs font-bold transition-colors cursor-pointer"
+                                    title="Restablecer todos los filtros y orden"
+                                >
+                                    <RotateCcw className="w-3 h-3" />
+                                    Limpiar
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Rango personalizado de fechas */}
+                    {dateFilter === 'custom' && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <span className="text-xs font-semibold text-slate-500">Desde:</span>
+                            <input
+                                type="date"
+                                value={dateFrom}
+                                onChange={(e) => setDateFrom(e.target.value)}
+                                className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                            />
+                            <span className="text-xs font-semibold text-slate-500">Hasta:</span>
+                            <input
+                                type="date"
+                                value={dateTo}
+                                onChange={(e) => setDateTo(e.target.value)}
+                                className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                            />
+                        </div>
+                    )}
+                </div>
+
                 <div className="overflow-x-auto w-full custom-scrollbar">
-                    <table className="w-full min-w-[960px] text-left border-collapse table-auto">
+                    <table className="w-full min-w-[840px] text-left border-collapse table-auto">
                         <thead className="bg-slate-50/95 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-600 font-bold sticky top-0 z-10 backdrop-blur-sm">
                             <tr>
-                                <th className="py-3 px-2 w-[70px] whitespace-nowrap text-center">1. Fecha</th>
-                                <th className="py-3 px-2.5 w-[130px]">2. Cliente</th>
-                                <th className="py-3 px-2.5 w-[180px] whitespace-nowrap">3. N° Guía</th>
-                                <th className="py-3 px-2.5 min-w-[280px]">4. Descripción Organizada</th>
-                                <th className="py-3 px-2.5 w-[155px] text-center whitespace-nowrap">5. Estado en Bodega</th>
-                                <th className="py-3 px-2.5 w-[115px] text-right pr-4 whitespace-nowrap">Acción</th>
+                                <th className="py-3 px-2 w-[78px] whitespace-nowrap text-center">
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleColumnSort('fecha_asc', 'fecha_desc', 'fecha_asc')}
+                                        className={`inline-flex items-center gap-1 uppercase hover:text-blue-600 transition-colors cursor-pointer ${
+                                            sortBy === 'fecha_asc' || sortBy === 'fecha_desc' ? 'text-blue-700' : ''
+                                        }`}
+                                        title="Ordenar por fecha"
+                                    >
+                                        <span>1. Fecha</span>
+                                        {sortBy === 'fecha_desc' ? (
+                                            <ArrowDown className="w-3 h-3 text-blue-600" />
+                                        ) : sortBy === 'fecha_asc' ? (
+                                            <ArrowUp className="w-3 h-3 text-blue-600" />
+                                        ) : (
+                                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                                        )}
+                                    </button>
+                                </th>
+                                <th className="py-3 px-2 w-[135px]">
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleColumnSort('cliente_asc', 'cliente_desc', 'cliente_asc')}
+                                        className={`inline-flex items-center gap-1 uppercase hover:text-blue-600 transition-colors cursor-pointer ${
+                                            sortBy === 'cliente_asc' || sortBy === 'cliente_desc' ? 'text-blue-700' : ''
+                                        }`}
+                                        title="Ordenar por cliente A-Z / Z-A"
+                                    >
+                                        <span>2. Cliente</span>
+                                        {sortBy === 'cliente_asc' ? (
+                                            <ArrowUp className="w-3 h-3 text-blue-600" />
+                                        ) : sortBy === 'cliente_desc' ? (
+                                            <ArrowDown className="w-3 h-3 text-blue-600" />
+                                        ) : (
+                                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                                        )}
+                                    </button>
+                                </th>
+                                <th className="py-3 px-2 w-[170px] whitespace-nowrap">
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleColumnSort('tracking_asc', 'tracking_desc', 'tracking_asc')}
+                                        className={`inline-flex items-center gap-1 uppercase hover:text-blue-600 transition-colors cursor-pointer ${
+                                            sortBy === 'tracking_asc' || sortBy === 'tracking_desc' ? 'text-blue-700' : ''
+                                        }`}
+                                        title="Ordenar por número de guía"
+                                    >
+                                        <span>3. N° Guía</span>
+                                        {sortBy === 'tracking_asc' ? (
+                                            <ArrowUp className="w-3 h-3 text-blue-600" />
+                                        ) : sortBy === 'tracking_desc' ? (
+                                            <ArrowDown className="w-3 h-3 text-blue-600" />
+                                        ) : (
+                                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                                        )}
+                                    </button>
+                                </th>
+                                <th className="py-3 px-2 min-w-[230px]">
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleColumnSort('valor_asc', 'valor_desc', 'valor_desc')}
+                                        className={`inline-flex items-center gap-1 uppercase hover:text-blue-600 transition-colors cursor-pointer ${
+                                            sortBy === 'valor_asc' || sortBy === 'valor_desc' ? 'text-blue-700' : ''
+                                        }`}
+                                        title="Ordenar por valor declarado ($)"
+                                    >
+                                        <span>4. Descripción Organizada</span>
+                                        {sortBy === 'valor_desc' ? (
+                                            <ArrowDown className="w-3 h-3 text-blue-600" />
+                                        ) : sortBy === 'valor_asc' ? (
+                                            <ArrowUp className="w-3 h-3 text-blue-600" />
+                                        ) : (
+                                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                                        )}
+                                    </button>
+                                </th>
+                                <th className="py-3 px-2 w-[145px] text-center whitespace-nowrap">
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleColumnSort('prioridad', 'estado_rev', 'prioridad')}
+                                        className={`inline-flex items-center gap-1 uppercase hover:text-blue-600 transition-colors cursor-pointer ${
+                                            sortBy === 'prioridad' || sortBy === 'estado_rev' ? 'text-blue-700' : ''
+                                        }`}
+                                        title="Ordenar por estado en bodega"
+                                    >
+                                        <span>5. Estado</span>
+                                        {sortBy === 'prioridad' ? (
+                                            <ArrowUp className="w-3 h-3 text-blue-600" />
+                                        ) : sortBy === 'estado_rev' ? (
+                                            <ArrowDown className="w-3 h-3 text-blue-600" />
+                                        ) : (
+                                            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                                        )}
+                                    </button>
+                                </th>
+                                <th className="py-3 px-2 w-[108px] text-right pr-3 whitespace-nowrap">Acción</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -1149,7 +1687,19 @@ export function PreAlertsAdmin() {
                             ) : filteredData.length === 0 ? (
                                 <tr>
                                     <td colSpan={6} className="p-12 text-center text-slate-500 font-medium">
-                                        No hay prealertas que coincidan con la búsqueda o filtro seleccionado.
+                                        <div className="flex flex-col items-center gap-3">
+                                            <span>No hay prealertas que coincidan con la búsqueda o filtro seleccionado.</span>
+                                            {hasActiveFiltersOrSort && (
+                                                <button
+                                                    type="button"
+                                                    onClick={clearAllFilters}
+                                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold border border-blue-200 transition-colors cursor-pointer"
+                                                >
+                                                    <RotateCcw className="w-3.5 h-3.5" />
+                                                    Restablecer filtros
+                                                </button>
+                                            )}
+                                        </div>
                                     </td>
                                 </tr>
                             ) : (
