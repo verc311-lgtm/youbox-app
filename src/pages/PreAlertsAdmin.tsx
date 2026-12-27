@@ -876,13 +876,9 @@ export function PreAlertsAdmin() {
 
             if (!matchesSearch) return false;
 
-            const hasPago = p.fondo_seguros && p.fondo_seguros.length > 0;
-
             if (filterMode === 'procesadas') return p.estado === 'procesada';
             if (filterMode === 'recibidas') return p.estado === 'recibido';
-            if (filterMode === 'por cobrar seguro') return p.con_seguro === true && !hasPago;
-            if (filterMode === 'seguros pagados') return p.con_seguro === true && hasPago;
-            if (filterMode === 'con seguro') return p.con_seguro === true;
+            if (filterMode === 'seguros') return p.con_seguro === true;
             if (filterMode === 'greensboro') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('greensboro');
             if (filterMode === 'tapachula') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('tapachula');
             if (filterMode === 'laredo') return ['pendiente', 'recibido'].includes(p.estado) && p.bodegas?.nombre?.toLowerCase().includes('laredo');
@@ -1095,15 +1091,18 @@ export function PreAlertsAdmin() {
             <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col">
                 <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                     <div className="flex bg-slate-100 p-1 rounded-xl w-full lg:w-auto overflow-x-auto no-scrollbar">
-                        {['Todas', 'Por Cobrar Seguro', 'Seguros Pagados', 'Con Seguro', 'Procesadas', 'Recibidas', 'Greensboro', 'Tapachula', 'Laredo'].map(f => (
+                        {['Todas', 'Seguros', 'Procesadas', 'Recibidas', 'Greensboro', 'Tapachula', 'Laredo'].map(f => (
                             <button
                                 key={f}
                                 onClick={() => setFilterMode(f.toLowerCase())}
                                 className={`px-4 py-1.5 text-sm font-bold rounded-lg whitespace-nowrap transition-all ${filterMode === f.toLowerCase() ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                             >
                                 {f}
-                                {f === 'Por Cobrar Seguro' && segurosPorCobrar.length > 0 && (
-                                    <span className="ml-1.5 px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px] font-bold">
+                                {f === 'Seguros' && segurosPorCobrar.length > 0 && (
+                                    <span
+                                        className="ml-1.5 px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[10px] font-bold"
+                                        title="Seguros pendientes de cobro"
+                                    >
                                         {segurosPorCobrar.length}
                                     </span>
                                 )}
