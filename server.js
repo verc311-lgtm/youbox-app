@@ -298,9 +298,9 @@ function parseWeightToLbs(raw) {
     lbs = value / 453.592;
   }
 
-  // Add realistic shipping box/packaging allowance and round to 0.1 lb
-  const withPackaging = lbs < 5 ? Math.max(0.5, lbs * 1.15) : lbs * 1.08;
-  const rounded = Math.round(withPackaging * 10) / 10;
+  // Add realistic shipping box/packaging allowance and enforce minimum billable weight of 1 lb
+  const withPackaging = lbs < 5 ? Math.max(1, lbs * 1.15) : lbs * 1.08;
+  const rounded = Math.max(1, Math.round(withPackaging * 10) / 10);
   return rounded > 0 && rounded < 500 ? rounded : null;
 }
 
@@ -1285,11 +1285,11 @@ Return ONLY valid JSON with no extra text:
         }
       }
 
-      // Clean final fallbacks
+      // Clean final fallbacks — always enforce minimum 1 lb billable weight
       if (!result.title) {
         result.title = productSlug || `Producto de ${storeInfo.store}`;
       }
-      if (!result.estimatedWeightLbs || result.estimatedWeightLbs <= 0) {
+      if (!result.estimatedWeightLbs || result.estimatedWeightLbs < 1) {
         result.estimatedWeightLbs = 1;
       }
 
@@ -1425,7 +1425,7 @@ Return ONLY valid JSON:
           const rawWeight = Number(item?.estimatedWeightLbs);
           const estimatedWeightLbs =
             Number.isFinite(rawWeight) && rawWeight > 0 && rawWeight < 500
-              ? Math.round(rawWeight * 10) / 10
+              ? Math.max(1, Math.round(rawWeight * 10) / 10)
               : 1;
 
           return {

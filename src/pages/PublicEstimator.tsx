@@ -188,7 +188,7 @@ export function PublicEstimator() {
     );
 
     const totalWeightLbs = useMemo(
-        () => validProducts.reduce((sum, p) => sum + p.weightLbs * p.quantity, 0),
+        () => validProducts.reduce((sum, p) => sum + Math.max(1, p.weightLbs) * p.quantity, 0),
         [validProducts]
     );
 
@@ -207,7 +207,7 @@ export function PublicEstimator() {
             : 35;
 
     const totalLogistica = useMemo(
-        () => validProducts.reduce((sum, p) => sum + p.weightLbs * p.quantity * activeRoute.rateQ, 0),
+        () => validProducts.reduce((sum, p) => sum + Math.max(1, p.weightLbs) * p.quantity * activeRoute.rateQ, 0),
         [validProducts, activeRoute.rateQ]
     );
 
@@ -300,7 +300,7 @@ export function PublicEstimator() {
                     url: '',
                     title: item.title || 'Producto detectado',
                     priceUsd: Number(item.priceUsd) || 0,
-                    weightLbs: Number(item.estimatedWeightLbs) || 1,
+                    weightLbs: Math.max(1, Number(item.estimatedWeightLbs) || 1),
                     imageUrl: item.imageUrl || previewDataUrl,
                     quantity: Math.min(20, Math.max(1, Number(item.quantity) || 1)),
                     loading: false,
@@ -442,7 +442,7 @@ export function PublicEstimator() {
                               url: data.resolvedUrl || normalizedUrl,
                               title: data.title || 'Producto sin nombre',
                               priceUsd: Number(data.priceUsd) || 0,
-                              weightLbs: Number(data.estimatedWeightLbs) || 1,
+                              weightLbs: Math.max(1, Number(data.estimatedWeightLbs) || 1),
                               imageUrl: data.imageUrl || null,
                               store: data.store || undefined,
                               source: (data.source as ExtractSource) || 'ai_estimate',
@@ -508,7 +508,7 @@ export function PublicEstimator() {
                     `📦 *Producto ${i + 1}:* ${p.title}\n` +
                     (p.url ? `   🔗 ${p.url}\n` : '') +
                     `   💲 $${p.priceUsd.toFixed(2)} USD × ${p.quantity} ud(s) = Q${(p.priceUsd * p.quantity * TASA_CAMBIO).toFixed(2)}\n` +
-                    `   ⚖️ ${(p.weightLbs * p.quantity).toFixed(1)} lbs × Q${activeRoute.rateQ.toFixed(2)}/lb = Q${(p.weightLbs * p.quantity * activeRoute.rateQ).toFixed(2)}`
+                    `   ⚖️ ${(Math.max(1, p.weightLbs) * p.quantity).toFixed(1)} lbs × Q${activeRoute.rateQ.toFixed(2)}/lb = Q${(Math.max(1, p.weightLbs) * p.quantity * activeRoute.rateQ).toFixed(2)}`
             )
             .join('\n\n');
 
@@ -1122,7 +1122,7 @@ export function PublicEstimator() {
                                                             {p.title}
                                                         </p>
                                                         <span className="text-[10px] text-slate-500">
-                                                            ${p.priceUsd.toFixed(2)} × {p.quantity} ud · {(p.weightLbs * p.quantity).toFixed(1)} lbs
+                                                            ${p.priceUsd.toFixed(2)} × {p.quantity} ud · {(Math.max(1, p.weightLbs) * p.quantity).toFixed(1)} lbs
                                                         </span>
                                                     </div>
                                                     <span className="font-extrabold text-sm text-slate-900 shrink-0">
@@ -1394,9 +1394,9 @@ function ProductCard({
                             <div className="bg-blue-500/10 border border-blue-400/25 rounded-xl px-3 py-1.5">
                                 <p className="text-[9px] text-sky-300 uppercase font-bold">Peso · Flete</p>
                                 <p className="text-sm font-black text-sky-300">
-                                    {product.weightLbs} lb{' '}
+                                    {Math.max(1, product.weightLbs)} lb{' '}
                                     <span className="text-[10px] font-bold text-slate-400">
-                                        (Q{(product.weightLbs * product.quantity * routeRateQ).toFixed(0)})
+                                        (Q{(Math.max(1, product.weightLbs) * product.quantity * routeRateQ).toFixed(0)})
                                     </span>
                                 </p>
                             </div>
@@ -1489,14 +1489,14 @@ function ProductCard({
                             />
                         </div>
                         <div>
-                            <label className="text-[9px] font-black uppercase text-slate-400 block mb-1">Peso (lbs)</label>
+                            <label className="text-[9px] font-black uppercase text-slate-400 block mb-1">Peso (mín. 1 lb)</label>
                             <input
                                 type="number"
-                                value={product.weightLbs}
-                                onChange={(e) => onUpdate('weightLbs', Math.max(0.1, parseFloat(e.target.value) || 1))}
+                                value={Math.max(1, product.weightLbs)}
+                                onChange={(e) => onUpdate('weightLbs', Math.max(1, parseFloat(e.target.value) || 1))}
                                 className="w-full bg-white/8 border border-white/15 focus:border-sky-400 rounded-xl px-3 py-2 text-sm font-bold text-sky-300 outline-none"
                                 step="0.1"
-                                min="0.1"
+                                min="1"
                             />
                         </div>
                         <div>
