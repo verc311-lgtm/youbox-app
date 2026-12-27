@@ -242,7 +242,7 @@ export function PublicEstimator() {
     const [deptoQuery, setDeptoQuery] = useState('');
     const [weBuyIt, setWeBuyIt] = useState(false);
 
-    const [inputMode, setInputMode] = useState<InputMode>('screenshot');
+    const [inputMode, setInputMode] = useState<InputMode>('link');
     const [urlInput, setUrlInput] = useState('');
     const [isDraggingImg, setIsDraggingImg] = useState(false);
     const [screenshotBanner, setScreenshotBanner] = useState<string | null>(null);
@@ -886,7 +886,7 @@ export function PublicEstimator() {
                                             Agrega tus productos
                                         </span>
                                         <span className="text-[11px] text-slate-400">
-                                            Sube una captura de tu producto o carrito (100% exacto) o pega el enlace
+                                            Pega el enlace del producto o sube una captura de pantalla (100% exacto)
                                         </span>
                                     </div>
                                 </div>
@@ -901,8 +901,21 @@ export function PublicEstimator() {
                                 </button>
                             </div>
 
-                            {/* Mode Switcher Tabs: Captura (100% Real) vs Link */}
+                            {/* Mode Switcher Tabs: Link (default) vs Captura (100% Real) */}
                             <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#060c1f] border border-white/10">
+                                <button
+                                    type="button"
+                                    onClick={() => setInputMode('link')}
+                                    className={`flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-3 py-2.5 text-xs font-black transition-colors cursor-pointer touch-manipulation ${
+                                        inputMode === 'link'
+                                            ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-white shadow-lg shadow-blue-600/20'
+                                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                                    }`}
+                                >
+                                    <Link2 className="w-4 h-4 shrink-0" />
+                                    <span>Pegar Enlace</span>
+                                </button>
+
                                 <button
                                     type="button"
                                     onClick={() => setInputMode('screenshot')}
@@ -923,19 +936,6 @@ export function PublicEstimator() {
                                     >
                                         100% Real
                                     </span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => setInputMode('link')}
-                                    className={`flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-3 py-2.5 text-xs font-black transition-colors cursor-pointer touch-manipulation ${
-                                        inputMode === 'link'
-                                            ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-white shadow-lg shadow-blue-600/20'
-                                            : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                                    }`}
-                                >
-                                    <Link2 className="w-4 h-4 shrink-0" />
-                                    <span>Pegar Enlace</span>
                                 </button>
                             </div>
 
